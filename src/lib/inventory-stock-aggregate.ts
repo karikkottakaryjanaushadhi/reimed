@@ -31,14 +31,33 @@ export type AggregatedStockRow = {
   rateMax: number | null;
 };
 
+export type PosStockRow = Omit<AggregatedStockRow,
+  "supplier" | "packSize" | "gstPct" | "reorderMin" | "lowStock"
+>;
+
+export async function searchPosStock(storeId: string, q: string): Promise<PosStockRow[]> {
+  const rows = await readStock({ storeId, q }, true);
+  return rows.map(({ productId, sku, name, genericName, brand, rack, quantity, expiredQuantity,
+    mrpMin, mrpMax, rateMin, rateMax }) => ({
+    productId, sku, name, genericName, brand, rack, quantity, expiredQuantity,
+    mrpMin, mrpMax, rateMin, rateMax,
+  }));
+}
+
 /** Per-product stock at a store (aggregated lots). Requires non-empty `q` or `productIds`. */
-export async function aggregateStoreStock(params: {
+type StockParams = {
   storeId: string;
   q?: string;
   productIds?: string[];
   /** When true, only count lots that are not past expiry (IST calendar day). */
   sellableOnly?: boolean;
-}): Promise<AggregatedStockRow[]> {
+};
+
+export function aggregateStoreStock(params: StockParams) {
+  return readStock(params, false);
+}
+
+async function readStock(params: StockParams, pos: boolean): Promise<AggregatedStockRow[]> {
   const q = params.q?.trim() ?? "";
   const todayStart = parseAppYmdStart(formatAppDateYmd());
   const sellableClause =
@@ -54,15 +73,33 @@ export async function aggregateStoreStock(params: {
     if (!needle) return [];
     const likePat = `%${needle}%`;
     const codePat = drugCodeSearchLikePattern(q);
-    const skuSearchSql = codePat
-      ? Prisma.sql`OR replace(lower(p."sku"), ' ', '') LIKE ${codePat}`
-      : Prisma.empty;
+    // Choose the best store matches before aggregating up to 200 products.
+    const name = Prisma.sql`replace(lower(p.name), ' ', '')`;
+    const generic = Prisma.sql`replace(lower(COALESCE(p."genericName", '')), ' ', '')`;
+    const sku = Prisma.sql`replace(lower(p.sku), ' ', '')`;
+    const skuSearchSql = codePat ? Prisma.sql`OR ${sku} LIKE ${codePat}` : Prisma.empty;
+    const rank = pos ? Prisma.sql`
+      ORDER BY CASE
+        ${codePat ? Prisma.sql`WHEN ${sku} = ${codePat.slice(0, -1)} THEN 0` : Prisma.empty}
+        WHEN ${name} = ${needle} THEN 1
+        WHEN ${generic} = ${needle} THEN 2
+        ${codePat ? Prisma.sql`WHEN ${sku} LIKE ${codePat} THEN 3` : Prisma.empty}
+        WHEN ${name} LIKE ${needle + "%"} THEN 4
+        WHEN ${generic} LIKE ${needle + "%"} THEN 5
+        WHEN lower(p.name) LIKE ${"% " + q.toLowerCase() + "%"} THEN 6
+        ELSE 7 END, length(p.name), p.name, p.id
+    ` : Prisma.empty;
     matchedCte = Prisma.sql`
       WITH matched AS (
         SELECT p."id" AS "id" FROM "Product" p
-        WHERE replace(lower(p."name"), ' ', '') LIKE ${likePat}
-           OR replace(lower(COALESCE(p."genericName", '')), ' ', '') LIKE ${likePat}
-           ${skuSearchSql}
+        WHERE (${name} LIKE ${likePat}
+           OR ${generic} LIKE ${likePat}
+           ${skuSearchSql})
+        ${pos ? Prisma.sql`AND EXISTS (
+          SELECT 1 FROM "InventoryLot" l
+          WHERE l."productId" = p.id AND l."storeId" = ${params.storeId} AND l.quantity >= 0
+        )` : Prisma.empty}
+        ${rank}
         LIMIT 200
       )
     `;
@@ -112,7 +149,7 @@ export async function aggregateStoreStock(params: {
         p."genericName" AS "genericName",
         b."name" AS "brand",
         r."code" AS "rack",
-        NULLIF(string_agg(DISTINCT s."name", ', ' ORDER BY s."name"), '') AS "supplier",
+        ${pos ? Prisma.sql`NULL::text` : Prisma.sql`NULLIF(string_agg(DISTINCT s."name", ', ' ORDER BY s."name"), '')`} AS "supplier",
         p."packSize" AS "packSize",
         p."gstPct" AS "gstPct",
         p."reorderMin" AS "reorderMin",
@@ -143,7 +180,7 @@ export async function aggregateStoreStock(params: {
       LEFT JOIN "Brand" b ON b."id" = p."brandId"
       LEFT JOIN "ProductStoreRack" psr ON psr."productId" = p."id" AND psr."storeId" = ${params.storeId}
       LEFT JOIN "Rack" r ON r."id" = psr."rackId"
-      LEFT JOIN "Supplier" s ON s."id" = il."supplierId"
+      ${pos ? Prisma.empty : Prisma.sql`LEFT JOIN "Supplier" s ON s."id" = il."supplierId"`}
       WHERE il."storeId" = ${params.storeId}
         AND il."quantity" >= 0
         ${productIdClause}
@@ -177,6 +214,8 @@ export async function aggregateStoreStock(params: {
     };
   });
 
+  // POS ranks once on the client, including drug-code matches.
+  if (pos) return mapped;
   if (q) {
     mapped.sort((a, b) => {
       const diff =

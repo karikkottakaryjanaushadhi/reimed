@@ -1,7 +1,8 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { displayDrugCode, drugCodeFormValue } from "@/lib/drug-code";
 
 export function StockDrugCodeField({
@@ -21,13 +22,9 @@ export function StockDrugCodeField({
   const janaushadhi = productCategory === "JANAUSHADHI";
   const shown = displayDrugCode(sku, productCategory);
   const formValue = janaushadhi ? drugCodeFormValue(sku) : "";
-  const [value, setValue] = useState(formValue);
+  const [value, setValue] = useResettableState(formValue, formValue, productId);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    setValue(janaushadhi ? drugCodeFormValue(sku) : "");
-  }, [sku, productId, janaushadhi]);
 
   const save = useCallback(async () => {
     if (!janaushadhi) return;
@@ -58,7 +55,7 @@ export function StockDrugCodeField({
     } finally {
       setPending(false);
     }
-  }, [productId, janaushadhi, value, formValue, router]);
+  }, [janaushadhi, value, formValue, setValue, productId, router]);
 
   if (!janaushadhi) {
     return <span className="text-zinc-400">—</span>;

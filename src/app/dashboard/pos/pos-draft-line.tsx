@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useStockWindow } from "./use-stock-window";
 import { createPortal } from "react-dom";
 import { NumericTableInput } from "@/components/numeric-table-input";
 import { computePosSaleLineMoney } from "@/lib/sale-checkout-resolve";
@@ -18,7 +19,8 @@ import { inventoryLotMarginPercent } from "@/lib/inventory-lot-margin";
 import { saleLineGstPerPack } from "@/lib/sale-line";
 import { floatingDropdownMaxHeight } from "@/lib/floating-dropdown";
 import { drugCodeMatchesQuery, displayDrugCode } from "@/lib/drug-code";
-import { nameMatchesLooseQuery, sortByProductSearchRelevance } from "@/lib/search-normalize";
+import type { PosStockRow } from "@/lib/inventory-stock-aggregate";
+import { compactSearchKey, nameMatchesLooseQuery, productSearchRelevanceScore } from "@/lib/search-normalize";
 import type { CartLine, Lot } from "./cart-types";
 import {
   applyMrpDiscountAmountToLine,
@@ -42,21 +44,9 @@ import {
 import { LINE_TABLE_SLNO_COL, POS_FIELD_INPUT_CLASS, POS_PRIMARY_CTA_CLASS } from "./pos-billing-ui";
 import { PosProductInquiryModal } from "./pos-product-inquiry-modal";
 
-type StockRow = {
-  productId: string;
-  sku: string;
-  name: string;
-  genericName?: string | null;
-  brand?: string | null;
-  rack?: string | null;
-  supplier?: string | null;
-  mrpMin: number | null;
-  mrpMax: number | null;
-  rateMin: number | null;
-  rateMax: number | null;
-  quantity: number;
-  expiredQuantity?: number;
-};
+type ProductHint = Pick<PosStockRow, "productId" | "sku" | "name" | "genericName" | "brand">;
+export type ProductHints = Map<string, { at: number; rows: ProductHint[] }>;
+type StockRow = ProductHint & Partial<PosStockRow>;
 
 function isMdUpViewport() {
   return typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
@@ -68,11 +58,13 @@ function pickViewportRef<T>(mobile: RefObject<T | null>, desktop: RefObject<T | 
 
 export function useDraftLine({
   cart,
+  productHints,
   onCommit,
   tableScrollRef,
   focusCustomerName,
 }: {
   cart: CartLine[];
+  productHints: ProductHints;
   onCommit: (line: CartLine) => void;
   tableScrollRef: RefObject<HTMLDivElement | null>;
   focusCustomerName?: () => void;
@@ -83,7 +75,7 @@ export function useDraftLine({
   const [productId, setProductId] = useState<string | null>(null);
   const [lots, setLots] = useState<Lot[]>([]);
   const [lotId, setLotId] = useState("");
-  const [qty, setQty] = useState(1);
+  const [enteredQty, setQty] = useState(1);
   const [rate, setRate] = useState(0);
   const [discountPct, setDiscountPct] = useState(0);
   const [discountFromLotOnly, setDiscountFromLotOnly] = useState(true);
@@ -99,7 +91,7 @@ export function useDraftLine({
   const [batchPopRect, setBatchPopRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const focusQtyAfterPickRef = useRef(false);
   const focusBatchAfterPickRef = useRef(false);
-  const [stockHi, setStockHi] = useState(0);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   /** Mobile: show full batch list only while choosing; collapse after pick. */
   const [batchPickerOpen, setBatchPickerOpen] = useState(false);
   const [inquiryOpen, setInquiryOpen] = useState(false);
@@ -109,52 +101,65 @@ export function useDraftLine({
     pickViewportRef(searchInputMobileRef, searchInputDesktopRef).current?.focus();
   }, []);
 
+  const query = productId ? "" : q.trim();
+  const [searchFailed, setSearchFailed] = useState(false);
   useEffect(() => {
-    const t = q.trim();
-    if (!t) {
-      setAllStock([]);
-      return;
-    }
+    if (!query) return;
+    const key = compactSearchKey(query);
     const ac = new AbortController();
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const res = await fetch(`/api/inventory/stock?q=${encodeURIComponent(t)}`, { signal: ac.signal });
-          const data = await res.json();
-          if (res.ok) setAllStock(data.stock ?? []);
-        } catch (e) {
-          if (e instanceof Error && e.name === "AbortError") return;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/pos/stock?q=${encodeURIComponent(query)}`, { signal: ac.signal });
+        if (!res.ok) throw new Error("Stock search failed");
+        const { stock }: { stock: PosStockRow[] } = await res.json();
+        if (ac.signal.aborted) return;
+        setSearchFailed(false);
+        setAllStock(stock);
+        productHints.delete(key);
+        if (productHints.size >= 20) productHints.delete(productHints.keys().next().value!);
+        productHints.set(key, {
+          at: Date.now(),
+          rows: stock.map(({ productId, name, sku, genericName, brand }) =>
+            ({ productId, name, sku, genericName, brand })),
+        });
+      } catch {
+        if (!ac.signal.aborted) {
+          setAllStock([]);
+          setSearchFailed(true);
         }
-      })();
-    }, 200);
+      }
+    }, key.length < 3 ? 200 : 120);
     return () => {
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [q]);
+  }, [query, productHints]);
 
-  const filteredStock = useMemo(() => {
-    const t = q.trim();
-    if (!t) return [];
-    const matches = allStock
-      .filter(
-        (p) =>
-          nameMatchesLooseQuery(p.name, t) ||
-          nameMatchesLooseQuery(p.genericName ?? "", t) ||
-          drugCodeMatchesQuery(p.sku, t),
-      )
-      .map((p) => ({
-        ...p,
-        quantity: availableProductStock(p.quantity, cart, p.productId),
-        expiredQuantity: p.expiredQuantity ?? 0,
-      }));
-    return sortByProductSearchRelevance(matches, t, (p) => {
-      if (nameMatchesLooseQuery(p.name, t)) return p.name;
-      if (nameMatchesLooseQuery(p.genericName ?? "", t)) return p.genericName ?? p.name;
-      return displayDrugCode(p.sku) || p.name;
-    });
-  }, [allStock, q, cart]);
+  const matches = useMemo(() => {
+    if (!query) return [];
+    return allStock.flatMap((row) => {
+      const code = drugCodeMatchesQuery(row.sku, query) ? displayDrugCode(row.sku) : "";
+      const labels = [row.name, row.genericName, code].filter(
+        (value): value is string => !!value && nameMatchesLooseQuery(value, query),
+      );
+      if (!labels.length) return [];
+      const score = Math.min(...labels.map((value) => productSearchRelevanceScore(value, query)));
+      return [{ row, score, exactCode: !!code && compactSearchKey(code) === compactSearchKey(query) }];
+    }).sort((a, b) => Number(b.exactCode) - Number(a.exactCode) || a.score - b.score ||
+      a.row.name.length - b.row.name.length || a.row.name.localeCompare(b.row.name));
+  }, [allStock, query]);
 
+  const filteredStock = useMemo(() => matches.map(({ row }) => ({
+    ...row,
+    quantity: row.quantity == null ? null : availableProductStock(row.quantity, cart, row.productId),
+  })), [matches, cart]);
+
+  const stockHi = filteredStock.length
+    ? Math.max(0, filteredStock.findIndex((p) => p.productId === highlightedId))
+    : -1;
+  function setStockHi(index: number) {
+    setHighlightedId(filteredStock[index]?.productId ?? null);
+  }
   const visibleLots = useMemo(
     () => lots.filter((l) => availableLotQty(l.quantity, cart, l.id) > 0),
     [lots, cart],
@@ -183,10 +188,12 @@ export function useDraftLine({
 
   useLayoutEffect(() => {
     updatePopoverRects();
-  }, [updatePopoverRects, stockHi, filteredStock, lots, lotId, q, batchPickerOpen]);
+  }, [updatePopoverRects, lots, lotId, q, batchPickerOpen]);
 
   useEffect(() => {
-    const onScrollOrResize = () => updatePopoverRects();
+    const onScrollOrResize = (event: Event) => {
+      if (event.target !== stockListRef.current && event.target !== batchListRef.current) updatePopoverRects();
+    };
     const opts: AddEventListenerOptions = { capture: true, passive: true };
     window.addEventListener("scroll", onScrollOrResize, opts);
     window.addEventListener("resize", onScrollOrResize);
@@ -211,18 +218,6 @@ export function useDraftLine({
     return () => window.removeEventListener("wheel", onWheel, { capture: true });
   }, [stockMenuOpen, lots.length]);
 
-  useEffect(() => {
-    if (filteredStock.length > 0) setStockHi(0);
-    else setStockHi(-1);
-  }, [filteredStock]);
-
-  useLayoutEffect(() => {
-    if (stockHi < 0 || !stockListRef.current) return;
-    const el = stockListRef.current.querySelector(`[data-stock-idx="${stockHi}"]`) as HTMLElement | null;
-    if (!el) return;
-    scrollChildIntoViewContainer(stockListRef.current, el);
-  }, [stockHi, filteredStock]);
-
   useLayoutEffect(() => {
     if (!batchListRef.current || lots.length < 1) return;
     const el = batchListRef.current.querySelector(`[data-batch-selected="true"]`) as HTMLElement | null;
@@ -230,13 +225,22 @@ export function useDraftLine({
     scrollChildIntoViewContainer(batchListRef.current, el);
   }, [lotId, lots]);
 
+  const lotRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => lotRequest.current?.abort(), []);
+
   async function pickProduct(pid: string, opts?: { preferredLotId?: string }) {
     setProductId(pid);
     setLotId("");
-    const res = await fetch(`/api/inventory/lots?productId=${pid}&inStockOnly=1`);
-    const data = await res.json();
-    if (res.ok) {
-      const list: Lot[] = data.lots ?? [];
+    lotRequest.current?.abort();
+    const ac = new AbortController();
+    lotRequest.current = ac;
+    try {
+      const res = await fetch(`/api/inventory/lots?productId=${encodeURIComponent(pid)}&inStockOnly=1`, {
+        signal: ac.signal,
+      });
+      if (!res.ok) throw new Error("Batch lookup failed");
+      const { lots: list }: { lots: Lot[] } = await res.json();
+      if (ac.signal.aborted) return;
       setLots(list);
       const withStock = list.filter((l) => availableLotQty(l.quantity, cart, l.id) > 0);
       const pickable = withStock.filter((l) => !l.expired);
@@ -252,6 +256,7 @@ export function useDraftLine({
       );
       if (first) {
         const avail = availableLotQty(first.quantity, cart, first.id);
+        setQ(first.product.name);
         setLotId(first.id);
         setQty(defaultQtyForLot({ ...first, quantity: avail }));
         setRate(defaultRateForLot(first));
@@ -275,6 +280,12 @@ export function useDraftLine({
           const nameFromLots = list[0]?.product?.name;
           if (nameFromLots) setQ(nameFromLots);
         }
+      }
+    } catch {
+      if (!ac.signal.aborted) {
+        setSearchFailed(true);
+        setProductId(null);
+        setLots([]);
       }
     }
   }
@@ -338,19 +349,9 @@ export function useDraftLine({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [inquiryOpen, productId, filteredStock, stockHi]);
 
-  useEffect(() => {
-    const lot = lots.find((l) => l.id === lotId);
-    if (!lot) return;
-    const avail = availableLotQty(lot.quantity, cart, lot.id);
-    if (avail < 1) return;
-    setQty((q) => (q > avail ? avail : q));
-  }, [cart, lots, lotId]);
-
-  useLayoutEffect(() => {
-    if (!lotId || lots.length === 0) return;
-    const cur = lots.find((l) => l.id === lotId);
-    if (cur) setQ(cur.product.name);
-  }, [lots, lotId]);
+  const lot = selectedLot();
+  const lotAvailableQty = lot ? availableLotQty(lot.quantity, cart, lot.id) : 0;
+  const qty = lotAvailableQty > 0 ? Math.min(enteredQty, lotAvailableQty) : enteredQty;
 
   useLayoutEffect(() => {
     if (!focusBatchAfterPickRef.current || lots.length <= 1 || !lotId || !batchPickerOpen) return;
@@ -536,20 +537,12 @@ export function useDraftLine({
     if (pickListOpen) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setStockHi((h) => {
-          if (filteredStock.length === 0) return -1;
-          if (h < 0) return 0;
-          return Math.min(filteredStock.length - 1, h + 1);
-        });
+        setStockHi(Math.min(filteredStock.length - 1, stockHi + 1));
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        setStockHi((h) => {
-          if (filteredStock.length === 0) return -1;
-          if (h < 0) return filteredStock.length - 1;
-          return Math.max(0, h - 1);
-        });
+        setStockHi(Math.max(0, stockHi - 1));
         return;
       }
       if (e.key === "Enter") {
@@ -595,8 +588,6 @@ export function useDraftLine({
     }
   }
 
-  const lot = selectedLot();
-  const lotAvailableQty = lot ? availableLotQty(lot.quantity, cart, lot.id) : 0;
   const draftGstPct = lot ? (lot.product.gstPct ?? 0) : null;
   const preview = lot
     ? computePosSaleLineMoney({
@@ -622,8 +613,8 @@ export function useDraftLine({
 
   return {
     searchFieldId,
+    searchFailed,
     q,
-    setQ,
     lots,
     visibleLots,
     pickableLots,
@@ -680,14 +671,28 @@ export function useDraftLine({
     closeProductInquiry,
     pickInquiryLot,
     availableQtyForInquiry,
-    clearProductSelection: () => {
+    changeSearch: (value: string) => {
+      const key = compactSearchKey(value);
+      const cached = productHints.get(key);
+      const hints = cached ?? [...productHints.entries()].reverse()
+        .find(([prefix, entry]) => key.startsWith(prefix) && entry.rows.length > 0)?.[1];
+      // Hints live only in the current form. Never reuse prices, stock or batches.
+      if (value.trim() !== query) {
+        setAllStock(hints && Date.now() - hints.at < 60_000 ? hints.rows : []);
+      }
+      setSearchFailed(false);
+      setHighlightedId(null);
+      setQ(value);
+      lotRequest.current?.abort();
       setProductId(null);
       setLots([]);
       setLotId("");
       setBatchPickerOpen(false);
     },
     clearSearch: () => {
+      lotRequest.current?.abort();
       setQ("");
+      setSearchFailed(false);
       setProductId(null);
       setLots([]);
       setLotId("");
@@ -736,12 +741,10 @@ function DraftLineProductSearch({
         title="F3 — product and batch details"
         className={`${inputClassName ?? ""}${inputPadClass}`.trim()}
         value={draft.q}
-        onChange={(e) => {
-          draft.setQ(e.target.value);
-          draft.clearProductSelection();
-        }}
+        onChange={(e) => draft.changeSearch(e.target.value)}
         onKeyDown={draft.onSearchKeyDown}
       />
+      {draft.searchFailed && <span role="alert" className="text-xs text-red-500">Search failed. Please retry.</span>}
       <div className="absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center">
         <button
           type="button"
@@ -790,10 +793,12 @@ function StockPickerList({
   className?: string;
   listStyle?: React.CSSProperties;
 }) {
-  if (!draft.stockMenuOpen) return null;
+  const { stockListRef, filteredStock, stockHi } = draft;
+  const { start, end, before, after, setTop } = useStockWindow(stockListRef, filteredStock, stockHi);
   return (
     <ul
-      ref={draft.stockListRef}
+      ref={stockListRef}
+      onScroll={(event) => setTop(event.currentTarget.scrollTop)}
       role="listbox"
       aria-label="Matching products"
       style={listStyle}
@@ -802,10 +807,19 @@ function StockPickerList({
         "max-h-48 overflow-y-auto overscroll-y-contain rounded-lg border border-zinc-200 bg-white py-1 text-xs shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
       }
     >
-      {draft.filteredStock.map((p, idx) => {
+      <li role="presentation" aria-hidden style={{ height: before }} />
+      {filteredStock.slice(start, end).map((p, i) => {
+        const idx = start + i;
         const stockLabel = posStockAvailabilityLabel(p.quantity ?? 0, p.expiredQuantity ?? 0);
         return (
-        <li key={p.productId} role="option" aria-selected={idx === draft.stockHi}>
+        <li
+          key={p.productId}
+          data-product-id={p.productId}
+          role="option"
+          aria-setsize={filteredStock.length}
+          aria-posinset={idx + 1}
+          aria-selected={idx === stockHi}
+        >
           <button
             type="button"
             data-stock-idx={idx}
@@ -846,7 +860,7 @@ function StockPickerList({
               <span
                 className={`whitespace-normal tabular-nums text-[11px] font-medium ${posStockAvailabilityClass(stockLabel.tone)}`}
               >
-                {stockLabel.text}
+                {p.quantity == null ? "Checking…" : stockLabel.text}
               </span>
               {p.mrpMin != null && p.mrpMax != null ? (
                 <span className="whitespace-normal break-words tabular-nums text-[11px] leading-tight text-zinc-500">
@@ -863,6 +877,7 @@ function StockPickerList({
         </li>
         );
       })}
+      <li role="presentation" aria-hidden style={{ height: after }} />
     </ul>
   );
 }
@@ -887,10 +902,11 @@ function BatchPickerList({
   className?: string;
   tabIndex?: number;
 }) {
+  const { batchListRef } = draft;
   if (draft.visibleLots.length === 0) return null;
   return (
     <ul
-      ref={draft.batchListRef}
+      ref={batchListRef}
       tabIndex={tabIndex ?? (draft.visibleLots.length > 1 ? 0 : -1)}
       role="listbox"
       aria-label="Choose batch"
@@ -946,6 +962,7 @@ function useMdUp() {
 }
 
 export function DraftLinePortals({ draft }: { draft: DraftLineState }) {
+  const { batchListRef } = draft;
   const mdUp = useMdUp();
   if (!mdUp) return null;
 
@@ -957,6 +974,7 @@ export function DraftLinePortals({ draft }: { draft: DraftLineState }) {
     typeof document !== "undefined" &&
     createPortal(
       <StockPickerList
+        key={draft.q}
         draft={draft}
         className="overflow-y-auto overscroll-y-contain rounded-lg border border-zinc-200 bg-white py-1 text-xs shadow-xl outline-none dark:border-zinc-700 dark:bg-zinc-900"
         listStyle={{
@@ -978,7 +996,7 @@ export function DraftLinePortals({ draft }: { draft: DraftLineState }) {
     typeof document !== "undefined" &&
     createPortal(
       <ul
-        ref={draft.batchListRef}
+        ref={batchListRef}
         tabIndex={draft.visibleLots.length > 1 ? 0 : -1}
         role="listbox"
         aria-label="Choose batch to sell from"
@@ -1038,6 +1056,8 @@ export function DraftLinePortals({ draft }: { draft: DraftLineState }) {
 }
 
 export function DraftLineMobileCard({ draft }: { draft: DraftLineState }) {
+  const { qtyInputMobileRef, searchInputMobileRef } = draft;
+  const mdUp = useMdUp();
   const { lot, preview, previewDiscRs, previewMarginPct, rate } = draft;
 
   return (
@@ -1051,9 +1071,9 @@ export function DraftLineMobileCard({ draft }: { draft: DraftLineState }) {
           placeholder="Name or generic…"
           inputClassName={`w-full bg-white ${POS_FIELD_INPUT_CLASS}`}
           hideLabel
-          searchInputRef={draft.searchInputMobileRef}
+          searchInputRef={searchInputMobileRef}
         />
-        <StockPickerList draft={draft} className="mt-1 max-h-48 overflow-y-auto overscroll-y-contain rounded-lg border border-zinc-200 bg-white py-1 text-xs shadow-sm dark:border-zinc-700 dark:bg-zinc-900" />
+        {!mdUp && draft.stockMenuOpen && <StockPickerList key={draft.q} draft={draft} className="mt-1 max-h-48 overflow-y-auto overscroll-y-contain rounded-lg border border-zinc-200 bg-white py-1 text-xs shadow-sm dark:border-zinc-700 dark:bg-zinc-900" />}
       </div>
 
       {draft.lots.length > 0 ? (
@@ -1089,7 +1109,7 @@ export function DraftLineMobileCard({ draft }: { draft: DraftLineState }) {
           <label className="block text-xs text-zinc-500">
             Qty
             <input
-              ref={draft.qtyInputMobileRef}
+              ref={qtyInputMobileRef}
               type="number"
               min={0}
               title={
@@ -1179,6 +1199,7 @@ export function DraftLineMobileCard({ draft }: { draft: DraftLineState }) {
 }
 
 export function DraftLineTableRow({ draft }: { draft: DraftLineState }) {
+  const { batchAnchorRef, qtyInputDesktopRef, searchInputDesktopRef, stockAnchorDesktopRef } = draft;
   const { lot, preview, previewDiscRs, previewMarginPct, draftGstPct, rate } = draft;
 
   return (
@@ -1190,13 +1211,13 @@ export function DraftLineTableRow({ draft }: { draft: DraftLineState }) {
             draft={draft}
             placeholder="Search name or generic…"
             inputClassName={`w-full bg-white px-2 py-2 dark:bg-zinc-950 ${POS_FIELD_INPUT_CLASS}`}
-            searchInputRef={draft.searchInputDesktopRef}
-            stockAnchorRef={draft.stockAnchorDesktopRef}
+            searchInputRef={searchInputDesktopRef}
+            stockAnchorRef={stockAnchorDesktopRef}
           />
         </div>
       </td>
       <td
-        ref={draft.batchAnchorRef as RefObject<HTMLTableCellElement>}
+        ref={batchAnchorRef as RefObject<HTMLTableCellElement>}
         className={`relative min-w-0 px-1 py-2 align-middle ${draft.lots.length > 0 ? "min-h-[2.5rem]" : ""}`}
       >
         {draft.lots.length === 0 ? (
@@ -1234,7 +1255,7 @@ export function DraftLineTableRow({ draft }: { draft: DraftLineState }) {
       </td>
       <td className="px-1 py-2 align-middle text-right">
         <input
-          ref={draft.qtyInputDesktopRef}
+          ref={qtyInputDesktopRef}
           type="number"
           min={0}
           title={
@@ -1321,18 +1342,20 @@ export function DraftLineTableRow({ draft }: { draft: DraftLineState }) {
 /** Single draft-line controller: shared state for mobile card + desktop table row. */
 export function DraftLineController({
   cart,
+  productHints,
   onCommit,
   tableScrollRef,
   focusCustomerName,
   children,
 }: {
   cart: CartLine[];
+  productHints: ProductHints;
   onCommit: (line: CartLine) => void;
   tableScrollRef: RefObject<HTMLDivElement | null>;
   focusCustomerName?: () => void;
   children: (draft: DraftLineState) => ReactNode;
 }) {
-  const draft = useDraftLine({ cart, onCommit, tableScrollRef, focusCustomerName });
+  const draft = useDraftLine({ cart, productHints, onCommit, tableScrollRef, focusCustomerName });
   return (
     <>
       {children(draft)}

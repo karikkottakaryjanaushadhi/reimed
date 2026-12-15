@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ChangeEventHandler } from "react";
+import { useResettableState } from "@/hooks/use-resettable-state";
+import { type ChangeEventHandler } from "react";
 import { DatePickerInput } from "@/components/date-picker-input";
 
 const labelClass = "text-xs font-medium uppercase tracking-wide text-zinc-500";
@@ -20,13 +21,8 @@ export function DateRangePickerFields({
   onChange?: () => void;
   inputClassName?: string;
 }) {
-  const [fromDate, setFromDate] = useState(from);
-  const [toDate, setToDate] = useState(to);
-
-  useEffect(() => {
-    setFromDate(from);
-    setToDate(to);
-  }, [from, to]);
+  const [fromDate, setFromDate] = useResettableState(from, from, to);
+  const [toDate, setToDate] = useResettableState(to, from, to);
 
   const handleFromChange: ChangeEventHandler<HTMLInputElement> = (e) => {
     const nextFrom = e.target.value;

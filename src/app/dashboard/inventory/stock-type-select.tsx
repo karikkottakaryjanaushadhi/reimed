@@ -1,7 +1,8 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   DEFAULT_PRODUCT_TYPE,
   PRODUCT_TYPES,
@@ -29,13 +30,9 @@ export function StockTypeSelect({
 }) {
   const router = useRouter();
   const normalized = normalizeType(productType);
-  const [value, setValue] = useState(normalized);
+  const [value, setValue] = useResettableState(normalized, productType, productId);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    setValue(normalizeType(productType));
-  }, [productType]);
 
   const onChange = useCallback(
     async (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -60,7 +57,7 @@ export function StockTypeSelect({
         setPending(false);
       }
     },
-    [productId, normalized, router],
+    [setValue, productId, router, normalized],
   );
 
   if (!canEdit) {

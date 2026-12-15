@@ -1,8 +1,9 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { gstPctNumber, PRODUCT_GST_SLABS, type ProductGstSlab } from "@/lib/product-gst-slabs";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 function matchesSlab(n: number): ProductGstSlab | null {
   const x = gstPctNumber(n);
@@ -28,16 +29,9 @@ export function StockGstSelect({
   const normalized = gstPctNumber(gstPct);
   const matched = matchesSlab(normalized);
 
-  const [value, setValue] = useState(() =>
-    matched !== null ? String(matched) : "",
-  );
+  const [value, setValue] = useResettableState(matched !== null ? String(matched) : "", gstPct, productId);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    const m = matchesSlab(gstPctNumber(gstPct));
-    setValue(m !== null ? String(m) : "");
-  }, [gstPct]);
 
   const onChange = useCallback(
     async (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -64,7 +58,7 @@ export function StockGstSelect({
         setPending(false);
       }
     },
-    [productId, normalized, router],
+    [setValue, productId, router, normalized],
   );
 
   const disp =

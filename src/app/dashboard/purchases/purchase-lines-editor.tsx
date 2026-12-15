@@ -272,7 +272,7 @@ export const PurchaseLinesEditor = forwardRef<
     setAddCatalogRackId(null);
   }
 
-  function focusAddRowNameSearch() {
+  const focusAddRowNameSearch = useCallback(() => {
     requestAnimationFrame(() => {
       const desktop = document.getElementById(addSearchId);
       const mobile = document.getElementById(addSearchIdMobile);
@@ -284,7 +284,7 @@ export const PurchaseLinesEditor = forwardRef<
             : desktop ?? mobile;
       (target as HTMLElement | null)?.focus({ preventScroll: true });
     });
-  }
+  }, [addSearchId, addSearchIdMobile]);
 
   function openAddNewProductModal(opts?: { edit?: boolean }) {
     setAddHits([]);
@@ -669,7 +669,7 @@ export const PurchaseLinesEditor = forwardRef<
       persistLines,
       focusAddProductSearch: focusAddRowNameSearch,
     }),
-    [persistLines],
+    [persistLines, focusAddRowNameSearch],
   );
 
   const editorNavRowKeys = useMemo(

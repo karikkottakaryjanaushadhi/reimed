@@ -372,6 +372,7 @@ model SaleReturnLine {
   saleReturn    SaleReturn @relation(fields: [saleReturnId], references: [id], onDelete: Cascade)
   saleLine      SaleLine   @relation(fields: [saleLineId], references: [id], onDelete: Restrict)
 
+  @@index([saleReturnId])
   @@index([saleLineId])
 }
 

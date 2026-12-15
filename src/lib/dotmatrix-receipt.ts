@@ -111,15 +111,6 @@ function wrapWords(text: string, w: number): string[] {
   return lines;
 }
 
-/** Centered header lines — one column shy of full width to avoid edge clip in browser print. */
-const HEADER_W = LINE_W - 1;
-
-function pushCentered(rows: string[], text: string, w = HEADER_W) {
-  for (const ln of wrapWords(text, w)) {
-    rows.push(pad(ln, LINE_W, "center"));
-  }
-}
-
 /** Shop name — left-aligned; inset avoids bold 11pt clipping at paper edges. */
 const SHOP_TITLE_LEFT_MARGIN = 4;
 const SHOP_TITLE_WRAP_W = LINE_W - SHOP_TITLE_LEFT_MARGIN - 1;

@@ -33,6 +33,7 @@ import {
 } from "./pos-line-helpers";
 import {
   DraftLineController,
+  type ProductHints,
   DraftLineMobileCard,
   DraftLinePortals,
   DraftLineTableRow,
@@ -105,6 +106,7 @@ export function PosBillingForm({
   }
   const [cart, setCart] = useState<CartLine[]>([]);
   /** Bump to reset draft row state after a line is committed */
+  const [productHints] = useState<ProductHints>(() => new Map());
   const [draftKey, setDraftKey] = useState(0);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -499,6 +501,7 @@ export function PosBillingForm({
 
       <DraftLineController
         key={draftKey}
+        productHints={productHints}
         cart={cart}
         tableScrollRef={billingTableScrollRef}
         focusCustomerName={focusCustomerName}

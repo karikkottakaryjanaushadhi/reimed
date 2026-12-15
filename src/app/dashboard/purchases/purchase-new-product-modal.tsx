@@ -1,5 +1,6 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import type { KeyboardEvent } from "react";
 import { useCallback, useEffect, useId, useState } from "react";
 
@@ -50,10 +51,7 @@ const NP_MODAL_FIELD_IDS = [
 type NpModalField = (typeof NP_MODAL_FIELD_IDS)[number];
 
 function npModalFields(category: ProductCategory): NpModalField[] {
-  const fields: NpModalField[] = ["name", "genericName", "brand", "category", "type", "schedule", "rack"];
-  if (category === "JANAUSHADHI") fields.push("drugCode");
-  fields.push("pack", "reorderMin", "gstPct", "apply");
-  return fields;
+  return NP_MODAL_FIELD_IDS.filter((field) => field !== "drugCode" || category === "JANAUSHADHI");
 }
 
 function focusNpModalField(field: NpModalField) {
@@ -103,7 +101,11 @@ type Props = {
   onValidationError?: (message: string) => void;
 };
 
-export function PurchaseNewProductModal({
+export function PurchaseNewProductModal(props: Props) {
+  return props.open ? <NewProductFields key={JSON.stringify(props.initial)} {...props} /> : null;
+}
+
+function NewProductFields({
   open,
   onClose,
   onApply,
@@ -112,45 +114,27 @@ export function PurchaseNewProductModal({
   onValidationError,
 }: Props) {
   const brandFieldId = useId();
+  const bn = initial?.brandName?.trim() ?? "";
 
-  const [name, setName] = useState("");
-  const [genericName, setGenericName] = useState("");
-  const [drugCode, setDrugCode] = useState("");
-  const [brandQ, setBrandQ] = useState("");
-  const [brandId, setBrandId] = useState<string | null>(null);
-  const [lockedBrandName, setLockedBrandName] = useState<string | null>(null);
-  const [brandHits, setBrandHits] = useState<{ id: string; name: string }[]>([]);
-  const [brandHi, setBrandHi] = useState(0);
-  const [packSize, setPackSize] = useState(10);
-  const [productCategory, setProductCategory] = useState<ProductCategory>(DEFAULT_PRODUCT_CATEGORY);
-  const [productType, setProductType] = useState<ProductType>(DEFAULT_PRODUCT_TYPE);
-  const [productSchedule, setProductSchedule] = useState<ProductSchedule>(DEFAULT_PRODUCT_SCHEDULE);
-  const [rackId, setRackId] = useState<string | null>(null);
-  const [reorderMin, setReorderMin] = useState(0);
-  const [gstPct, setGstPct] = useState(5);
+  const [name, setName] = useState(initial?.name?.trim() ?? "");
+  const [genericName, setGenericName] = useState(initial?.genericName?.trim() ?? "");
+  const [drugCode, setDrugCode] = useState(initial?.drugCode?.trim() ?? "");
+  const [brandQ, setBrandQ] = useState(bn);
+  const [brandId, setBrandId] = useState<string | null>(initial?.brandId ?? null);
+  const [lockedBrandName, setLockedBrandName] = useState<string | null>(initial?.brandId ? bn || null : null);
+  const brandSearchEnabled = Boolean(brandQ.trim()) &&
+    !(brandId && lockedBrandName && compactSearchKey(brandQ) === compactSearchKey(lockedBrandName));
+  const [brandHits, setBrandHits] = useResettableState<{ id: string; name: string }[]>([], brandSearchEnabled);
+  const [brandHi, setBrandHi] = useResettableState(brandHits.length ? 0 : -1, brandHits);
+  const [packSize, setPackSize] = useState(Math.max(1, initial?.packSize ?? 10));
+  const [productCategory, setProductCategory] = useState<ProductCategory>(initial?.productCategory ?? DEFAULT_PRODUCT_CATEGORY);
+  const [productType, setProductType] = useState<ProductType>(initial?.productType ?? DEFAULT_PRODUCT_TYPE);
+  const [productSchedule, setProductSchedule] = useState<ProductSchedule>(initial?.productSchedule ?? DEFAULT_PRODUCT_SCHEDULE);
+  const [rackId, setRackId] = useState<string | null>(initial?.rackId ?? null);
+  const [reorderMin, setReorderMin] = useState(Math.max(0, initial?.reorderMin ?? 0));
+  const [gstPct, setGstPct] = useState(initial?.gstPct ?? 5);
   const [applyErr, setApplyErr] = useState<string | null>(null);
   const [checkingName, setCheckingName] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setName(initial?.name?.trim() ?? "");
-    setGenericName(initial?.genericName?.trim() ?? "");
-    setDrugCode(initial?.drugCode?.trim() ?? "");
-    setBrandId(initial?.brandId ?? null);
-    const bn = initial?.brandName?.trim() ?? "";
-    setLockedBrandName(initial?.brandId ? bn || null : null);
-    setBrandQ(bn);
-    setBrandHits([]);
-    setBrandHi(0);
-    setPackSize(Math.max(1, initial?.packSize ?? 10));
-    setProductCategory(initial?.productCategory ?? DEFAULT_PRODUCT_CATEGORY);
-    setProductType(initial?.productType ?? DEFAULT_PRODUCT_TYPE);
-    setProductSchedule(initial?.productSchedule ?? DEFAULT_PRODUCT_SCHEDULE);
-    setRackId(initial?.rackId ?? null);
-    setReorderMin(Math.max(0, initial?.reorderMin ?? 0));
-    setGstPct(initial?.gstPct ?? 5);
-    setApplyErr(null);
-  }, [open, initial]);
 
   useEffect(() => {
     if (!open) return;
@@ -172,10 +156,7 @@ export function PurchaseNewProductModal({
 
   const searchBrands = useCallback(async (query: string, signal?: AbortSignal) => {
     const q = query.trim();
-    if (!q) {
-      setBrandHits([]);
-      return;
-    }
+    if (!q) return;
     try {
       const res = await fetch(`/api/brands?q=${encodeURIComponent(q)}`, { signal });
       const data = await res.json();
@@ -185,31 +166,19 @@ export function PurchaseNewProductModal({
     } catch (e) {
       if (e instanceof Error && e.name === "AbortError") return;
     }
-  }, []);
+  }, [setBrandHits]);
 
   useEffect(() => {
     if (!open) return;
     const t = brandQ.trim();
-    if (!t) {
-      setBrandHits([]);
-      return;
-    }
-    if (brandId && lockedBrandName && compactSearchKey(t) === compactSearchKey(lockedBrandName)) {
-      setBrandHits([]);
-      return;
-    }
+    if (!brandSearchEnabled) return;
     const ac = new AbortController();
     const tid = window.setTimeout(() => void searchBrands(t, ac.signal), 220);
     return () => {
       window.clearTimeout(tid);
       ac.abort();
     };
-  }, [open, brandQ, brandId, lockedBrandName, searchBrands]);
-
-  useEffect(() => {
-    if (brandHits.length > 0) setBrandHi(0);
-    else setBrandHi(-1);
-  }, [brandHits]);
+  }, [open, brandQ, brandSearchEnabled, searchBrands]);
 
   const brandListOpen = open && brandQ.trim().length > 0 && brandHits.length > 0;
 

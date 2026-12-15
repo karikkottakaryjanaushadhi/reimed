@@ -1,7 +1,9 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import {
   useCallback,
+  useId,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -47,13 +49,12 @@ export function FilterOptionsCombobox({
 }) {
   const innerInputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const listId = useId();
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState(defaultValue);
-  const [hi, setHi] = useState(0);
+  const [query, setQuery] = useResettableState(defaultValue, defaultValue);
   const [popRect, setPopRect] = useState<{ top: number; left: number; width: number } | null>(null);
 
   useEffect(() => {
-    setQuery(defaultValue);
     if (innerInputRef.current) innerInputRef.current.value = defaultValue;
   }, [defaultValue]);
 
@@ -78,15 +79,12 @@ export function FilterOptionsCombobox({
     return sortByProductSearchRelevance(matches, q, (o) => o);
   }, [uniqueOptions, query]);
 
+  const [hi, setHi] = useResettableState(filtered.length ? 0 : -1, filtered);
+
   const updateRect = useCallback(() => {
     const el = innerInputRef.current;
     if (el) setPopRect(anchorRectBelow(el));
   }, []);
-
-  useEffect(() => {
-    if (filtered.length > 0) setHi(0);
-    else setHi(-1);
-  }, [filtered]);
 
   useLayoutEffect(() => {
     if (hi < 0 || !listRef.current) return;
@@ -106,7 +104,7 @@ export function FilterOptionsCombobox({
       closeMenu();
       onInputChange?.();
     },
-    [closeMenu, onInputChange],
+    [closeMenu, onInputChange, setQuery],
   );
 
   const onInput = useCallback(() => {
@@ -115,7 +113,7 @@ export function FilterOptionsCombobox({
     setOpen(true);
     updateRect();
     onInputChange?.();
-  }, [onInputChange, updateRect]);
+  }, [onInputChange, setQuery, updateRect]);
 
   const onKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
@@ -141,7 +139,7 @@ export function FilterOptionsCombobox({
         closeMenu();
       }
     },
-    [closeMenu, filtered, hi, open, pickOption],
+    [closeMenu, filtered, hi, open, pickOption, setHi],
   );
 
   const listPortal =
@@ -152,6 +150,7 @@ export function FilterOptionsCombobox({
     createPortal(
       <ul
         ref={listRef}
+        id={listId}
         role="listbox"
         aria-label={ariaLabel}
         style={{
@@ -201,6 +200,7 @@ export function FilterOptionsCombobox({
         placeholder={placeholder}
         className={className}
         role="combobox"
+        aria-controls={listId}
         aria-expanded={open && filtered.length > 0}
         aria-autocomplete="list"
         onFocus={() => {

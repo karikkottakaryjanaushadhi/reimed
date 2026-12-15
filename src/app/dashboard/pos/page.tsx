@@ -6,5 +6,5 @@ export default async function PosPage() {
   const ctx = await getAuthContext();
   if (!ctx) redirect("/login");
 
-  return <PosBillingForm storeId={ctx.activeStoreId} />;
+  return <PosBillingForm key={ctx.activeStoreId} storeId={ctx.activeStoreId} />;
 }

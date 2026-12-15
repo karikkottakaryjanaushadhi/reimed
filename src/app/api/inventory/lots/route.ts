@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
+import { requestTiming } from "@/lib/request-timing";
+import { Prisma, type InventoryLot } from "@prisma/client";
 import { z } from "zod";
 import { getAuthContext, isManager } from "@/lib/auth-context";
 import { lotPackSize } from "@/lib/inventory-lot-pack-size";
@@ -29,7 +30,9 @@ const createSchema = z.object({
 });
 
 export async function GET(req: Request) {
+  const timing = requestTiming("inventory.lots");
   const ctx = await getAuthContext();
+  timing.mark("auth");
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { searchParams } = new URL(req.url);
@@ -39,40 +42,33 @@ export async function GET(req: Request) {
   if (!productId) return NextResponse.json({ lots: [] });
   const today = startOfDay(new Date());
 
-  const lots = await prisma.inventoryLot.findMany({
-    where: {
-      storeId: ctx.activeStoreId,
-      productId,
-      ...(inStockOnly ? { quantity: { gt: 0 } } : {}),
-    },
-    select: {
-      id: true,
-      batchNo: true,
-      expiryDate: true,
-      quantity: true,
-      costPrice: true,
-      mrp: true,
-      saleRate: true,
-      salesDiscountPct: true,
-      salesDiscountRs: true,
-      packSize: true,
-      product: {
-        select: {
-          id: true,
-          name: true,
-          packSize: true,
-          gstPct: true,
-          storeRacks: {
-            where: { storeId: ctx.activeStoreId },
-            select: { rack: { select: { code: true } } },
-            take: 1,
-          },
-        },
-      },
-      supplier: { select: { name: true } },
-    },
-    orderBy: [{ expiryDate: "asc" }, { batchNo: "asc" }],
-  });
+  type LotRow = Pick<InventoryLot,
+    "id" | "batchNo" | "expiryDate" | "quantity" | "costPrice" | "mrp" | "saleRate" |
+    "salesDiscountPct" | "salesDiscountRs" | "packSize" | "productId"
+  > & {
+    productName: string;
+    productPack: number;
+    gstPct: Prisma.Decimal;
+    rack: string | null;
+    supplierName: string | null;
+  };
+
+  // Each lot has one product, at most one rack per store and an optional supplier.
+  const lots = await prisma.$queryRaw<LotRow[]>`
+    SELECT l.id, l."batchNo", l."expiryDate", l.quantity, l."costPrice", l.mrp,
+           l."saleRate", l."salesDiscountPct", l."salesDiscountRs", l."packSize",
+           l."productId", p.name AS "productName", p."packSize" AS "productPack",
+           p."gstPct", r.code AS rack, s.name AS "supplierName"
+    FROM "InventoryLot" l
+    JOIN "Product" p ON p.id = l."productId"
+    LEFT JOIN "ProductStoreRack" pr ON pr."storeId" = l."storeId" AND pr."productId" = p.id
+    LEFT JOIN "Rack" r ON r.id = pr."rackId"
+    LEFT JOIN "Supplier" s ON s.id = l."supplierId"
+    WHERE l."storeId" = ${ctx.activeStoreId} AND l."productId" = ${productId}
+      ${inStockOnly ? Prisma.sql`AND l.quantity > 0` : Prisma.empty}
+    ORDER BY l."expiryDate", l."batchNo", l.id
+  `;
+  timing.mark("lots");
 
   const enriched = lots.map((lot) => {
     const daysToExpiry = differenceInCalendarDays(lot.expiryDate, today);
@@ -86,14 +82,14 @@ export async function GET(req: Request) {
       saleRate: Number(lot.saleRate),
       salesDiscountPct: Number(lot.salesDiscountPct),
       salesDiscountRs: Number(lot.salesDiscountRs),
-      supplierName: lot.supplier?.name ?? null,
-      packSize: lotPackSize(lot),
+      supplierName: lot.supplierName,
+      packSize: lotPackSize({ packSize: lot.packSize, product: { packSize: lot.productPack } }),
       product: {
-        id: lot.product.id,
-        name: lot.product.name,
-        packSize: lot.product.packSize,
-        gstPct: Number(lot.product.gstPct),
-        rack: lot.product.storeRacks[0]?.rack.code ?? null,
+        id: lot.productId,
+        name: lot.productName,
+        packSize: lot.productPack,
+        gstPct: Number(lot.gstPct),
+        rack: lot.rack,
       },
       daysToExpiry,
       expiringSoon: daysToExpiry >= 0 && daysToExpiry <= expiringWithinDays,
@@ -101,7 +97,10 @@ export async function GET(req: Request) {
     };
   });
 
-  return NextResponse.json({ lots: enriched });
+  timing.mark("format");
+  return NextResponse.json({ lots: enriched }, {
+    headers: { "Server-Timing": timing.finish(), "Cache-Control": "private, no-store" },
+  });
 }
 
 /** Manual stock entry (opening stock / adjustment without a purchase invoice). */

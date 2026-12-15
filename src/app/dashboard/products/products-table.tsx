@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useResettableState } from "@/hooks/use-resettable-state";
 import Link from "next/link";
 import { buildSimpleListUrl } from "@/lib/list-pagination";
 import type { ProductListRow } from "@/lib/product-list-row";
@@ -149,12 +149,8 @@ function ProductCatalogRow({
   brands: { id: string; name: string }[];
   racks: { id: string; code: string }[];
 }) {
-  const [category, setCategory] = useState(p.productCategory);
+  const [category, setCategory] = useResettableState(p.productCategory, p.productCategory, p.productId);
   const janaushadhi = category === "JANAUSHADHI";
-
-  useEffect(() => {
-    setCategory(p.productCategory);
-  }, [p.productCategory]);
 
   return (
     <tr className="border-t border-zinc-100 dark:border-zinc-800">

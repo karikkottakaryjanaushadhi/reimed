@@ -2,10 +2,18 @@ import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };
 
-export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
+function createClient() {
+  const client = new PrismaClient({
+    log: ["error", "warn", { emit: "event", level: "query" }],
   });
 
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
+  if (typeof window === "undefined") {
+    client.$on("query", ({ duration }) => {
+      if (duration >= 250) console.warn("Slow database query", { durationMs: duration });
+    });
+  }
+  return client;
+}
+
+export const prisma: PrismaClient = globalForPrisma.prisma ?? createClient();
+if (typeof window === "undefined") globalForPrisma.prisma = prisma;

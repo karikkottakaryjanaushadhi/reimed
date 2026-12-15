@@ -35,11 +35,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   }
 
-  if (!verifyAdminPassword(parsed.data.password)) {
+  const { password, ...query } = parsed.data;
+  if (!verifyAdminPassword(password)) {
     return NextResponse.json({ error: "Incorrect password" }, { status: 401 });
   }
 
-  const { password: _pw, ...query } = parsed.data;
   const report = await loadMarginsReport(ctx.activeStoreId, query);
   return NextResponse.json({ report });
 }

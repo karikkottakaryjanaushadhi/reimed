@@ -1,7 +1,8 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 export function StockRackSelect({
   productId,
@@ -19,13 +20,9 @@ export function StockRackSelect({
   compact?: boolean;
 }) {
   const router = useRouter();
-  const [value, setValue] = useState(rackId ?? "");
+  const [value, setValue] = useResettableState(rackId ?? "", rackId, productId);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    setValue(rackId ?? "");
-  }, [rackId]);
 
   const onChange = useCallback(
     async (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -50,7 +47,7 @@ export function StockRackSelect({
         setPending(false);
       }
     },
-    [productId, rackId, router],
+    [productId, rackId, router, setValue],
   );
 
   if (!canEdit) {

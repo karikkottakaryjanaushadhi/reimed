@@ -1,8 +1,9 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { StoreSwitcher } from "./StoreSwitcher";
 
@@ -253,13 +254,8 @@ export function AppNav({
   const pathname = usePathname();
   const router = useRouter();
   const navRef = useRef<HTMLElement>(null);
-  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-
-  useEffect(() => {
-    setOpenMenuKey(null);
-    setDrawerOpen(false);
-  }, [pathname]);
+  const [openMenuKey, setOpenMenuKey] = useResettableState<string | null>(null, pathname);
+  const [drawerOpen, setDrawerOpen] = useResettableState(false, pathname);
 
   useEffect(() => {
     if (openMenuKey === null) return;
@@ -270,7 +266,7 @@ export function AppNav({
     }
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [openMenuKey]);
+  }, [openMenuKey, setOpenMenuKey]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -288,7 +284,7 @@ export function AppNav({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen]);
+  }, [drawerOpen, setDrawerOpen]);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });

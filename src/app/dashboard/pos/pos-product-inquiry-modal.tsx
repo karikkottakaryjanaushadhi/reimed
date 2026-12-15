@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { displayDrugCode } from "@/lib/drug-code";
 import { productCategoryLabel } from "@/lib/product-categories";
 import { productScheduleLabel } from "@/lib/product-schedules";
@@ -48,7 +49,11 @@ function InquiryFact({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function PosProductInquiryModal({
+export function PosProductInquiryModal(props: Props) {
+  return props.open && props.productId ? <ProductInquiryPanel key={props.productId} {...props} /> : null;
+}
+
+function ProductInquiryPanel({
   open,
   productId,
   selectedLotId,
@@ -61,11 +66,7 @@ export function PosProductInquiryModal({
   const panelRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<ProductInquiry | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [hi, setHi] = useState(0);
-  const cacheRef = useRef(new Map<string, ProductInquiry>());
-  const availableQtyRef = useRef(availableQty);
-  availableQtyRef.current = availableQty;
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!open) return;
@@ -78,16 +79,7 @@ export function PosProductInquiryModal({
 
   useEffect(() => {
     if (!open || !productId) return;
-    const cached = cacheRef.current.get(productId);
-    if (cached) {
-      setData(cached);
-      setErr(null);
-      setLoading(false);
-      return;
-    }
     const ac = new AbortController();
-    setLoading(true);
-    setErr(null);
     void (async () => {
       try {
         const res = await fetch(`/api/inventory/inquiry?productId=${encodeURIComponent(productId)}`, {
@@ -98,7 +90,6 @@ export function PosProductInquiryModal({
           setErr(json.error ?? "Could not load product");
           return;
         }
-        cacheRef.current.set(productId, json);
         setData(json);
       } catch (e) {
         if (e instanceof Error && e.name === "AbortError") return;
@@ -112,11 +103,7 @@ export function PosProductInquiryModal({
 
   const lots = data?.lots ?? EMPTY_LOTS;
 
-  useEffect(() => {
-    if (!open || lots.length === 0) return;
-    const next = nextHighlightIndex(lots, selectedLotId, availableQtyRef.current);
-    setHi((h) => (h === next ? h : next));
-  }, [open, data, selectedLotId, lots.length]);
+  const [hi, setHi] = useResettableState(nextHighlightIndex(lots, selectedLotId, availableQty), lots, selectedLotId);
 
   useLayoutEffect(() => {
     if (!open || lots.length === 0) return;
@@ -190,7 +177,7 @@ export function PosProductInquiryModal({
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, onClose, onPickLot, lots, hi, availableQty]);
+  }, [open, onClose, onPickLot, lots, hi, availableQty, setHi]);
 
   if (!open) return null;
 

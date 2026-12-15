@@ -1,3 +1,4 @@
+import { returnCreditsBySaleIds } from "@/lib/sale-return-credits";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAuthContext } from "@/lib/auth-context";
@@ -6,7 +7,7 @@ import { type PaymentMode } from "@/lib/constants";
 import { randomPlaceholderCustomerName, randomPlaceholderDoctorName } from "@/lib/sale-placeholders";
 import { storeUpper, storeUpperOpt } from "@/lib/store-text";
 import { posSaleLineInputSchema, resolvePosSaleLinesInTransaction } from "@/lib/sale-checkout-resolve";
-import { netSaleTotal, returnCreditsBySaleIds } from "@/lib/sale-return-aggregates";
+import { netSaleTotal } from "@/lib/sale-return-aggregates";
 import { defaultSalePaid, resolveSaleCashReceived } from "@/lib/sale-paid";
 
 const bodySchema = z.object({

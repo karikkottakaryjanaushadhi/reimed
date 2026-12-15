@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 export type CatalogRackOption = { id: string; code: string };
 
@@ -23,21 +23,17 @@ export function CatalogRackSelect({
 }) {
   const [racks, setRacks] = useState<CatalogRackOption[]>([]);
 
-  const loadRacks = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const res = await fetch("/api/racks", { signal });
-      const data = (await res.json().catch(() => ({}))) as { racks?: CatalogRackOption[] };
-      if (res.ok) setRacks(data.racks ?? []);
-    } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") return;
-    }
-  }, []);
-
   useEffect(() => {
     const ac = new AbortController();
-    void loadRacks(ac.signal);
+    void fetch("/api/racks", { signal: ac.signal })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as { racks?: CatalogRackOption[] };
+        if (!ac.signal.aborted) setRacks(data.racks ?? []);
+      })
+      .catch(() => { /* Keep the optional rack list empty when offline. */ });
     return () => ac.abort();
-  }, [loadRacks]);
+  }, []);
 
   return (
     <label className={wrapClassName ?? "flex min-w-0 flex-1 flex-col gap-1"}>

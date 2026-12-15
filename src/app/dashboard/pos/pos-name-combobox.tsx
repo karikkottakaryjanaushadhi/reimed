@@ -1,7 +1,9 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import {
   useCallback,
+  useId,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -44,9 +46,10 @@ export function PosNameCombobox({
 }) {
   const innerInputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const listId = useId();
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<string[]>([]);
-  const [hi, setHi] = useState(0);
+  const [hi, setHi] = useResettableState(options.length ? 0 : -1, options);
   const [popRect, setPopRect] = useState<{ top: number; left: number; width: number } | null>(null);
 
   const setInputRef = useCallback(
@@ -85,11 +88,6 @@ export function PosNameCombobox({
       ac.abort();
     };
   }, [field, open, value]);
-
-  useEffect(() => {
-    if (options.length > 0) setHi(0);
-    else setHi(-1);
-  }, [options]);
 
   useLayoutEffect(() => {
     if (hi < 0 || !listRef.current) return;
@@ -137,7 +135,7 @@ export function PosNameCombobox({
       }
       onEnterNext?.(e);
     },
-    [closeMenu, hi, onEnterNext, open, options, pickOption],
+    [closeMenu, hi, onEnterNext, open, options, pickOption, setHi],
   );
 
   const listPortal =
@@ -148,6 +146,7 @@ export function PosNameCombobox({
     createPortal(
       <ul
         ref={listRef}
+        id={listId}
         role="listbox"
         aria-label={ariaLabel}
         style={{
@@ -200,6 +199,7 @@ export function PosNameCombobox({
         }}
         className={className}
         role="combobox"
+        aria-controls={listId}
         aria-expanded={open && options.length > 0}
         aria-autocomplete="list"
         onFocus={() => {

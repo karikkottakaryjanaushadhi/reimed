@@ -281,7 +281,7 @@ export async function POST(req: Request) {
           gstPct: row.gstPct,
         })),
       );
-      const paid = parsed.data.paid ?? defaultPurchasePaid(paymentMode);
+      const paid = parsed.data.paid ?? defaultPurchasePaid();
       const settlement = resolvePurchaseSettlement({
         paymentMode,
         paid,

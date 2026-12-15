@@ -1,9 +1,10 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import type { KeyboardEvent } from "react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PRODUCT_GST_SLABS, gstPctNumber } from "@/lib/product-gst-slabs";
+import { PRODUCT_GST_SLABS } from "@/lib/product-gst-slabs";
 import {
   DEFAULT_PRODUCT_CATEGORY,
   PRODUCT_CATEGORIES,
@@ -73,7 +74,11 @@ function emptyValues(): ProductFormValues {
   };
 }
 
-export function ProductForm({
+export function ProductForm(props: Props) {
+  return <ProductFields key={JSON.stringify([props.productId, props.initial])} {...props} />;
+}
+
+function ProductFields({
   productId,
   initial,
   variant = "page",
@@ -102,39 +107,21 @@ export function ProductForm({
   const [lockedBrandName, setLockedBrandName] = useState<string | null>(
     initial?.brandId ? (initial.brandName ?? null) : null,
   );
-  const [brandHits, setBrandHits] = useState<BrandHit[]>([]);
-  const [brandHi, setBrandHi] = useState(0);
+  const brandSearchEnabled = Boolean(brandQ.trim()) &&
+    !(brandId && lockedBrandName && compactSearchKey(brandQ) === compactSearchKey(lockedBrandName));
+  const [brandHits, setBrandHits] = useResettableState<BrandHit[]>([], brandSearchEnabled);
+  const [brandHi, setBrandHi] = useResettableState(brandHits.length ? 0 : -1, brandHits);
   const [packSize, setPackSize] = useState(initial?.packSize ?? 10);
   const [reorderMin, setReorderMin] = useState(initial?.reorderMin ?? 0);
   const [gstPct, setGstPct] = useState(initial?.gstPct ?? 5);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!initial) return;
-    setName(initial.name ?? "");
-    setDrugCode(initial.drugCode ?? "");
-    setGenericName(initial.genericName ?? "");
-    setProductCategory(initial.productCategory ?? DEFAULT_PRODUCT_CATEGORY);
-    setProductType(initial.productType ?? DEFAULT_PRODUCT_TYPE);
-    setProductSchedule(initial.productSchedule ?? DEFAULT_PRODUCT_SCHEDULE);
-    setRackId(initial.rackId ?? null);
-    setBrandQ(initial.brandName ?? "");
-    setBrandId(initial.brandId ?? null);
-    setLockedBrandName(initial.brandId ? (initial.brandName ?? null) : null);
-    setPackSize(initial.packSize ?? 10);
-    setReorderMin(initial.reorderMin ?? 0);
-    setGstPct(initial.gstPct ?? 5);
-  }, [initial, productId]);
-
   const listOpen = brandQ.trim().length > 0 && brandHits.length > 0;
 
   const searchBrands = useCallback(async (query: string, signal?: AbortSignal) => {
     const t = query.trim();
-    if (!t) {
-      setBrandHits([]);
-      return;
-    }
+    if (!t) return;
     try {
       const res = await fetch(`/api/brands?q=${encodeURIComponent(t)}`, { signal });
       const data = await res.json();
@@ -142,30 +129,18 @@ export function ProductForm({
     } catch (e) {
       if (e instanceof Error && e.name === "AbortError") return;
     }
-  }, []);
+  }, [setBrandHits]);
 
   useEffect(() => {
     const t = brandQ.trim();
-    if (!t) {
-      setBrandHits([]);
-      return;
-    }
-    if (brandId && lockedBrandName && compactSearchKey(t) === compactSearchKey(lockedBrandName)) {
-      setBrandHits([]);
-      return;
-    }
+    if (!brandSearchEnabled) return;
     const ac = new AbortController();
     const tid = window.setTimeout(() => void searchBrands(t, ac.signal), 220);
     return () => {
       window.clearTimeout(tid);
       ac.abort();
     };
-  }, [brandQ, brandId, lockedBrandName, searchBrands]);
-
-  useEffect(() => {
-    if (brandHits.length > 0) setBrandHi(0);
-    else setBrandHi(-1);
-  }, [brandHits]);
+  }, [brandQ, brandSearchEnabled, searchBrands]);
 
   function pickBrand(b: BrandHit) {
     setBrandId(b.id);

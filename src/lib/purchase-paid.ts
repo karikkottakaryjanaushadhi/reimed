@@ -7,8 +7,8 @@ export function isPurchasePaymentMode(v: string): v is PaymentMode {
   return (PURCHASE_PAYMENT_MODES as readonly string[]).includes(v);
 }
 
-/** Default paid state when creating a purchase from payment mode. */
-export function defaultPurchasePaid(_paymentMode?: PaymentMode | string): boolean {
+/** New purchases start unpaid for every payment mode. */
+export function defaultPurchasePaid(): boolean {
   return false;
 }
 

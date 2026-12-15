@@ -1,7 +1,8 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   DEFAULT_PRODUCT_CATEGORY,
   PRODUCT_CATEGORIES,
@@ -31,13 +32,9 @@ export function StockCategorySelect({
 }) {
   const router = useRouter();
   const normalized = normalizeCategory(productCategory);
-  const [value, setValue] = useState(normalized);
+  const [value, setValue] = useResettableState(normalized, productCategory, productId);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    setValue(normalizeCategory(productCategory));
-  }, [productCategory]);
 
   const onChange = useCallback(
     async (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -63,7 +60,7 @@ export function StockCategorySelect({
         setPending(false);
       }
     },
-    [productId, normalized, router, compact, onUpdated],
+    [setValue, productId, onUpdated, router, compact, normalized],
   );
 
   if (!canEdit) {

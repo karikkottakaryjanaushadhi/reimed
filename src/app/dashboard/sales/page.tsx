@@ -1,3 +1,5 @@
+import { loadSalesHistory } from "@/lib/sales-history";
+import { requestTiming } from "@/lib/request-timing";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { formatAppDateYmd, formatAppDateShort, formatAppTime } from "@/lib/app-timezone";
@@ -17,16 +19,14 @@ import {
 import { saleCreatedOnLocalDay } from "@/lib/sale-editable";
 import {
   netSaleTotal,
-  returnCreditsBySaleIds,
   roundMoney,
 } from "@/lib/sale-return-aggregates";
-import { prisma } from "@/lib/prisma";
 import {
   parseProductCategoryFilter,
   parseProductScheduleFilter,
   parseProductTypeFilter,
 } from "@/lib/products-filter-options";
-import { buildSalesFilterWhere, getSalesFilterOptions, parseSalePaymentModeFilter } from "@/lib/sales-filter-options";
+import { getSalesFilterOptions, parseSalePaymentModeFilter } from "@/lib/sales-filter-options";
 
 function salesExtras(
   from: string,
@@ -66,24 +66,6 @@ function salesExtras(
   return e;
 }
 
-function salesOrderBy(sort: string, dir: "asc" | "desc") {
-  switch (sort) {
-    case "billNo":
-      return { billNo: dir };
-    case "customerName":
-      return { customerName: dir };
-    case "doctorName":
-      return { doctorName: dir };
-    case "createdBy":
-      return { createdBy: { name: dir } };
-    case "total":
-      return { total: dir };
-    case "createdAt":
-    default:
-      return { createdAt: dir };
-  }
-}
-
 export default async function SalesPage({
   searchParams,
 }: {
@@ -107,7 +89,9 @@ export default async function SalesPage({
     dir?: string;
   }>;
 }) {
+  const timing = requestTiming("sales.history");
   const ctx = await getAuthContext();
+  timing.mark("auth");
   if (!ctx) redirect("/login");
 
   const sp = await searchParams;
@@ -157,55 +141,23 @@ export default async function SalesPage({
     unpaid: unpaidOnly,
   };
 
-  const where = buildSalesFilterWhere(filterParams);
-  const skipGuess = (rawPage - 1) * pageSize;
-
-  const [filterOptions, totalCount, salesAgg, returnsAgg, salesGuess] = await Promise.all([
+  const [filterOptions, sales] = await Promise.all([
     getSalesFilterOptions(filterParams),
-    prisma.sale.count({ where }),
-    prisma.sale.aggregate({ where, _sum: { total: true, tax: true, discount: true, subtotal: true } }),
-    prisma.saleReturn.aggregate({
-      where: { storeId: ctx.activeStoreId, sale: where },
-      _sum: { total: true },
-    }),
-    prisma.sale.findMany({
-      where,
-      orderBy: salesOrderBy(sort, dir),
-      skip: skipGuess,
-      take: pageSize,
-      include: {
-        createdBy: { select: { name: true } },
-      },
-    }),
+    loadSalesHistory(filterParams, sort, dir, rawPage, pageSize),
   ]);
+  timing.mark("list");
+  timing.finish();
 
+  const summary = sales[0];
+  const totalCount = summary?.billCount ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const page = Math.min(rawPage, totalPages);
-  const skip = (page - 1) * pageSize;
-  const sales =
-    skip === skipGuess
-      ? salesGuess
-      : await prisma.sale.findMany({
-          where,
-          orderBy: salesOrderBy(sort, dir),
-          skip,
-          take: pageSize,
-          include: {
-            createdBy: { select: { name: true } },
-          },
-        });
-
-  const returnCreditsBySale = await returnCreditsBySaleIds(
-    ctx.activeStoreId,
-    sales.map((s) => s.id),
-  );
-
-  const summaryGross = Number(salesAgg._sum.total ?? 0);
-  const summarySubtotal = Number(salesAgg._sum.subtotal ?? 0);
-  const summaryDiscount = Number(salesAgg._sum.discount ?? 0);
-  const summaryReturnCredits = Number(returnsAgg._sum.total ?? 0);
+  const summaryGross = Number(summary?.gross ?? 0);
+  const summarySubtotal = Number(summary?.subtotalSum ?? 0);
+  const summaryDiscount = Number(summary?.discountSum ?? 0);
+  const summaryReturnCredits = Number(summary?.creditSum ?? 0);
   const summaryNet = roundMoney(summaryGross - summaryReturnCredits);
-  const summaryTax = Number(salesAgg._sum.tax ?? 0);
+  const summaryTax = Number(summary?.taxSum ?? 0);
   const listPrefs: Record<string, string> = {};
   if (pageSize !== DEFAULT_LIST_PAGE_SIZE) listPrefs.limit = String(pageSize);
   if (sort !== "createdAt") listPrefs.sort = sort;
@@ -264,7 +216,7 @@ export default async function SalesPage({
 
   const salesCardRows: SalesListCardRow[] = sales.map((s) => {
     const gross = Number(s.total);
-    const returnCr = returnCreditsBySale.get(s.id) ?? 0;
+    const returnCr = Number(s.credit);
     const net = netSaleTotal(gross, returnCr);
     const canEdit = saleCreatedOnLocalDay(s.createdAt) && returnCr === 0;
 
@@ -274,7 +226,7 @@ export default async function SalesPage({
       createdAtIso: s.createdAt.toISOString(),
       customerName: s.customerName,
       doctorName: s.doctorName,
-      createdByName: s.createdBy.name,
+      createdByName: s.cashier,
       paid: s.paid,
       subtotal: Number(s.subtotal),
       discount: Number(s.discount),
@@ -465,7 +417,7 @@ export default async function SalesPage({
               const gross = Number(s.total);
               const subtotal = Number(s.subtotal);
               const discount = Number(s.discount);
-              const returnCr = returnCreditsBySale.get(s.id) ?? 0;
+              const returnCr = Number(s.credit);
               const net = netSaleTotal(gross, returnCr);
               const canEdit = saleCreatedOnLocalDay(s.createdAt) && returnCr === 0;
 
@@ -492,7 +444,7 @@ export default async function SalesPage({
                   <td className="max-w-[10rem] truncate px-4 py-3 text-zinc-600 dark:text-zinc-400" title={s.doctorName ?? ""}>
                     {s.doctorName ?? "—"}
                   </td>
-                  <td className="px-4 py-3">{s.createdBy.name}</td>
+                  <td className="px-4 py-3">{s.cashier}</td>
                   <td className="px-4 py-3 text-right">
                     <SaleBillDiscountDisplay subtotal={subtotal} discount={discount} />
                   </td>

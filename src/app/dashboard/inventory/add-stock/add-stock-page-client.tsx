@@ -12,6 +12,7 @@ export function AddStockPageClient({
 
   return (
     <AddStockForm
+      key={initialProduct?.id}
       initialProduct={initialProduct}
       onSaved={() => router.refresh()}
       showCancel={false}

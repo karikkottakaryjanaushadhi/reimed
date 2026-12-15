@@ -32,10 +32,6 @@ export type SalesFilterParams = {
   unpaid?: boolean;
 };
 
-function sqlLowerContainsPat(raw: string): string {
-  return `%${raw.trim().toLowerCase().replace(/%/g, "").replace(/_/g, "")}%`;
-}
-
 type SalesFilterExclude = "doctor" | "patient" | "product" | "brand" | "cashier";
 
 const BILL_NO_INT_MAX = 2_147_483_647;
@@ -58,13 +54,6 @@ function billNoPrefixRanges(raw?: string): Array<{ gte: number; lte: number }> |
   return ranges.length > 0 ? ranges : [{ gte: -1, lte: -1 }];
 }
 
-function billNoWhere(raw?: string): Prisma.SaleWhereInput | undefined {
-  const ranges = billNoPrefixRanges(raw);
-  if (!ranges) return undefined;
-  if (ranges.length === 1) return { billNo: ranges[0] };
-  return { OR: ranges.map((billNo) => ({ billNo })) };
-}
-
 function billNoSql(column: Prisma.Sql, raw?: string): Prisma.Sql | undefined {
   const ranges = billNoPrefixRanges(raw);
   if (!ranges) return undefined;
@@ -72,26 +61,6 @@ function billNoSql(column: Prisma.Sql, raw?: string): Prisma.Sql | undefined {
     ranges.map((r) => Prisma.sql`(${column} >= ${r.gte} AND ${column} <= ${r.lte})`),
     " OR ",
   )})`;
-}
-
-function saleLineProductWhere(
-  params: SalesFilterParams,
-  exclude?: SalesFilterExclude,
-): Prisma.SaleLineWhereInput | undefined {
-  const productName = exclude === "product" ? "" : (params.product?.trim() ?? "");
-  const brand = exclude === "brand" ? "" : (params.brand?.trim() ?? "");
-  const category = parseProductCategoryFilter(params.category);
-  const type = parseProductTypeFilter(params.type);
-  const schedule = parseProductScheduleFilter(params.schedule);
-  if (!productName && !brand && !category && !type && !schedule) return undefined;
-
-  const product: Prisma.ProductWhereInput = {};
-  if (productName) product.name = { contains: productName, mode: "insensitive" };
-  if (brand) product.brand = { name: { contains: brand, mode: "insensitive" } };
-  if (category) product.productCategory = category;
-  if (type) product.productType = type;
-  if (schedule) product.productSchedule = schedule;
-  return { product };
 }
 
 function saleLineProductSqlParts(params: SalesFilterParams, exclude?: SalesFilterExclude): Prisma.Sql[] {
@@ -109,38 +78,6 @@ function saleLineProductSqlParts(params: SalesFilterParams, exclude?: SalesFilte
   return parts;
 }
 
-export function buildSalesFilterWhere(
-  params: SalesFilterParams,
-  exclude?: SalesFilterExclude,
-): Prisma.SaleWhereInput {
-  const billNo = billNoWhere(params.billNo);
-  const dateFilter = billNo
-    ? undefined
-    : createdAtDatetimeRange(params.from || undefined, params.to || undefined);
-  const payment = parseSalePaymentModeFilter(params.payment);
-  const where: Prisma.SaleWhereInput = {
-    storeId: params.storeId,
-    ...(dateFilter ? { createdAt: dateFilter } : {}),
-    ...billNo,
-  };
-
-  if (exclude !== "doctor" && params.doctor?.trim()) {
-    where.doctorName = { contains: params.doctor.trim(), mode: "insensitive" };
-  }
-  if (exclude !== "patient" && params.patient?.trim()) {
-    where.customerName = { contains: params.patient.trim(), mode: "insensitive" };
-  }
-  if (exclude !== "cashier" && params.cashier?.trim()) {
-    where.createdBy = { name: { contains: params.cashier.trim(), mode: "insensitive" } };
-  }
-  const line = saleLineProductWhere(params, exclude);
-  if (line) where.lines = { some: line };
-  if (params.unpaid) where.paid = false;
-  if (payment) where.paymentMode = payment;
-
-  return where;
-}
-
 function salesSaleLevelAndSql(params: SalesFilterParams, exclude?: SalesFilterExclude) {
   const billNo = billNoSql(Prisma.sql`s."billNo"`, params.billNo);
   const dateFilter = billNo
@@ -153,15 +90,15 @@ function salesSaleLevelAndSql(params: SalesFilterParams, exclude?: SalesFilterEx
   ];
   if (billNo) parts.push(billNo);
   if (exclude !== "doctor" && params.doctor?.trim()) {
-    parts.push(Prisma.sql`lower(COALESCE(s."doctorName", '')) LIKE ${sqlLowerContainsPat(params.doctor)}`);
+    parts.push(Prisma.sql`s."doctorName" IS NOT NULL AND lower(COALESCE(s."doctorName", '')) LIKE lower(${sqlIlikePattern(params.doctor)})`);
   }
   if (exclude !== "patient" && params.patient?.trim()) {
-    parts.push(Prisma.sql`lower(COALESCE(s."customerName", '')) LIKE ${sqlLowerContainsPat(params.patient)}`);
+    parts.push(Prisma.sql`s."customerName" IS NOT NULL AND lower(COALESCE(s."customerName", '')) LIKE lower(${sqlIlikePattern(params.patient)})`);
   }
   if (exclude !== "cashier" && params.cashier?.trim()) {
     parts.push(Prisma.sql`s."createdById" IN (
       SELECT u."id" FROM "User" u
-      WHERE lower(u."name") LIKE ${sqlLowerContainsPat(params.cashier)}
+      WHERE u."name" ILIKE ${sqlIlikePattern(params.cashier)}
     )`);
   }
   if (params.unpaid) parts.push(Prisma.sql`s."paid" = FALSE`);
@@ -185,7 +122,7 @@ function saleHasMatchingLineSql(params: SalesFilterParams, exclude?: SalesFilter
   )`;
 }
 
-function salesFilterAndSql(params: SalesFilterParams, exclude?: SalesFilterExclude) {
+export function salesFilterAndSql(params: SalesFilterParams, exclude?: SalesFilterExclude) {
   const lineExists = saleHasMatchingLineSql(params, exclude);
   const saleLevel = salesSaleLevelAndSql(params, exclude);
   if (!lineExists) return saleLevel;
@@ -220,31 +157,22 @@ export async function getSalesFilterOptions(params: SalesFilterParams) {
       " AND ",
     );
 
-    const peoplePromise = Promise.all([
-      prisma.$queryRaw<Array<{ name: string | null }>>(Prisma.sql`
-        SELECT DISTINCT s."doctorName" AS "name"
-        FROM "Sale" s
-        WHERE s."doctorName" IS NOT NULL AND ${salesFilterAndSql(params, "doctor")}
-        ORDER BY s."doctorName" ASC
-      `),
-      prisma.$queryRaw<Array<{ name: string | null }>>(Prisma.sql`
-        SELECT DISTINCT s."customerName" AS "name"
-        FROM "Sale" s
-        WHERE s."customerName" IS NOT NULL AND ${salesFilterAndSql(params, "patient")}
-        ORDER BY s."customerName" ASC
-      `),
-      prisma.$queryRaw<Array<{ name: string }>>(Prisma.sql`
-        SELECT DISTINCT u."name" AS "name"
-        FROM "Sale" s
-        INNER JOIN "User" u ON u."id" = s."createdById"
-        WHERE ${salesFilterAndSql(params, "cashier")}
-        ORDER BY u."name" ASC
-      `),
-    ]).then(([doctorRows, patientRows, cashierRows]) => ({
-      doctors: doctorRows.map((r) => r.name ?? "").filter(Boolean),
-      patients: patientRows.map((r) => r.name ?? "").filter(Boolean),
-      cashiers: cashierRows.map((r) => r.name),
-    }));
+    // Each selector excludes its own filter. Keep these independent in one round trip.
+    const peoplePromise = prisma.$queryRaw<Array<{
+      doctors: string[];
+      patients: string[];
+      cashiers: string[];
+    }>>`
+      SELECT
+        ARRAY(SELECT DISTINCT s."doctorName" FROM "Sale" s
+          WHERE s."doctorName" IS NOT NULL AND s."doctorName" <> ''
+            AND ${salesFilterAndSql(params, "doctor")} ORDER BY 1) AS doctors,
+        ARRAY(SELECT DISTINCT s."customerName" FROM "Sale" s
+          WHERE s."customerName" IS NOT NULL AND s."customerName" <> ''
+            AND ${salesFilterAndSql(params, "patient")} ORDER BY 1) AS patients,
+        ARRAY(SELECT DISTINCT u.name FROM "Sale" s JOIN "User" u ON u.id = s."createdById"
+          WHERE ${salesFilterAndSql(params, "cashier")} ORDER BY 1) AS cashiers
+    `.then(([people]) => people);
 
     const catalogPromise =
       productText || brandText

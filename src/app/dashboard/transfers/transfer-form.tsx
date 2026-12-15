@@ -1,5 +1,6 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -40,8 +41,8 @@ export function TransferForm({
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<TransferLine[]>([]);
   const [productQuery, setProductQuery] = useState("");
-  const [productHits, setProductHits] = useState<ProductHit[]>([]);
-  const [productLoading, setProductLoading] = useState(false);
+  const [productHits, setProductHits] = useResettableState<ProductHit[]>([], productQuery.trim().length >= 2);
+  const [productLoading, setProductLoading] = useResettableState(false, productQuery);
   const [selectedProduct, setSelectedProduct] = useState<ProductHit | null>(null);
   const [lots, setLots] = useState<LotOption[]>([]);
   const [lotsLoading, setLotsLoading] = useState(false);
@@ -54,10 +55,7 @@ export function TransferForm({
 
   useEffect(() => {
     const q = productQuery.trim();
-    if (q.length < 2) {
-      setProductHits([]);
-      return;
-    }
+    if (q.length < 2) return;
     let cancelled = false;
     const t = window.setTimeout(() => {
       void (async () => {
@@ -75,7 +73,7 @@ export function TransferForm({
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [productQuery]);
+  }, [productQuery, setProductHits, setProductLoading]);
 
   const loadLots = useCallback(async (productId: string) => {
     setLotsLoading(true);

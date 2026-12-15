@@ -67,24 +67,6 @@ export function PurchaseDetailClient({
   }
 
   useEffect(() => {
-    setLocked(initialLocked);
-    setEditingInProgress(!initialLocked);
-    setSupplierId(initialSupplierId);
-    setInvoiceRef(initialInvoiceRef ?? "");
-    setInvoiceDate(initialInvoiceDate ?? "");
-    setRemark(initialNotes ?? "");
-    setErr(null);
-    setMsg(null);
-  }, [
-    purchaseId,
-    initialLocked,
-    initialSupplierId,
-    initialInvoiceRef,
-    initialInvoiceDate,
-    initialNotes,
-  ]);
-
-  useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
@@ -157,19 +139,16 @@ export function PurchaseDetailClient({
     router,
   ]);
 
-  const postPurchaseRef = useRef(postPurchase);
-  postPurchaseRef.current = postPurchase;
-
   useEffect(() => {
     const onDoc = (e: globalThis.KeyboardEvent) => {
       if (locked) return;
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "s") return;
       e.preventDefault();
-      void postPurchaseRef.current();
+      void postPurchase();
     };
     window.addEventListener("keydown", onDoc, true);
     return () => window.removeEventListener("keydown", onDoc, true);
-  }, [locked]);
+  }, [locked, postPurchase]);
 
   const fieldsDisabled = locked || saving;
 

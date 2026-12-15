@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useResettableState } from "@/hooks/use-resettable-state";
 import type { ProductListRow } from "./products-table";
 import { StockBrandSelect } from "@/app/dashboard/inventory/stock-brand-select";
 import { StockCategorySelect } from "@/app/dashboard/inventory/stock-category-select";
@@ -58,12 +58,8 @@ function ProductCatalogCard({
   brands: { id: string; name: string }[];
   racks: { id: string; code: string }[];
 }) {
-  const [category, setCategory] = useState(p.productCategory);
+  const [category, setCategory] = useResettableState(p.productCategory, p.productCategory, p.productId);
   const janaushadhi = category === "JANAUSHADHI";
-
-  useEffect(() => {
-    setCategory(p.productCategory);
-  }, [p.productCategory]);
 
   return (
         <article className="overflow-hidden rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">

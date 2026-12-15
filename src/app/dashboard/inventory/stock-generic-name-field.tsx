@@ -1,7 +1,8 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 export function StockGenericNameField({
   productId,
@@ -16,13 +17,9 @@ export function StockGenericNameField({
 }) {
   const router = useRouter();
   const saved = genericName ?? "";
-  const [value, setValue] = useState(saved);
+  const [value, setValue] = useResettableState(saved, genericName, productId);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    setValue(genericName ?? "");
-  }, [genericName, productId]);
 
   const save = useCallback(async () => {
     const t = value.trim();
@@ -47,7 +44,7 @@ export function StockGenericNameField({
     } finally {
       setPending(false);
     }
-  }, [productId, saved, value, router]);
+  }, [value, saved, productId, router, setValue]);
 
   const display = genericName?.trim() || "—";
 

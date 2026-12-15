@@ -1,7 +1,8 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 export function StockIntField({
   productId,
@@ -21,13 +22,9 @@ export function StockIntField({
   ariaLabel: string;
 }) {
   const router = useRouter();
-  const [raw, setRaw] = useState(String(value));
+  const [raw, setRaw] = useResettableState(String(value), value, productId);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    setRaw(String(value));
-  }, [value, productId]);
 
   const save = useCallback(async () => {
     const n = Number.parseInt(raw, 10);
@@ -58,7 +55,7 @@ export function StockIntField({
     } finally {
       setPending(false);
     }
-  }, [productId, field, min, raw, value, router]);
+  }, [raw, min, value, setRaw, productId, field, router]);
 
   if (!canEdit) {
     return <span className="tabular-nums">{value}</span>;

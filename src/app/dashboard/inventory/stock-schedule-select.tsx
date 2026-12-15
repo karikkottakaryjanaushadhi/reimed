@@ -1,7 +1,8 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   DEFAULT_PRODUCT_SCHEDULE,
   PRODUCT_SCHEDULES,
@@ -32,13 +33,9 @@ export function StockScheduleSelect({
 }) {
   const router = useRouter();
   const normalized = normalizeSchedule(productSchedule);
-  const [value, setValue] = useState(normalized);
+  const [value, setValue] = useResettableState(normalized, productSchedule, productId);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    setValue(normalizeSchedule(productSchedule));
-  }, [productSchedule]);
 
   const onChange = useCallback(
     async (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -63,7 +60,7 @@ export function StockScheduleSelect({
         setPending(false);
       }
     },
-    [productId, normalized, router],
+    [setValue, productId, router, normalized],
   );
 
   const shown = PRODUCT_SCHEDULE_LABELS[normalized];

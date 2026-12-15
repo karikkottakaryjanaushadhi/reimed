@@ -61,12 +61,8 @@ export function CatalogBrandSearchField({
   }, []);
 
   useLayoutEffect(() => {
-    if (!listOpen) {
-      setPopRect(null);
-      return;
-    }
-    updatePopRect();
-  }, [listOpen, hits, updatePopRect]);
+    if (listOpen && inputRef.current) setPopRect(anchorRectBelow(inputRef.current));
+  }, [listOpen, hits]);
 
   useEffect(() => {
     if (!listOpen) return;
@@ -166,6 +162,7 @@ export function CatalogBrandSearchField({
           onKeyDown={handleKeyDown}
           aria-autocomplete="list"
           aria-expanded={listOpen}
+          role="combobox"
           aria-controls={listOpen ? `${fieldId}-list` : undefined}
           data-np-field={inputProps?.["data-np-field"]}
         />

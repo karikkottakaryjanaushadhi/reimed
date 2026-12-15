@@ -226,7 +226,7 @@ export default async function PurchaseDetailPage({ params }: { params: Promise<{
 
         <div className="mt-4">
           <PurchaseDetailClient
-            key={`purchase-edit-${purchase.id}-${viewOnly ? "1" : "0"}`}
+            key={JSON.stringify([purchase.id, viewOnly, purchase.supplierId, purchase.invoiceRef, invDateStr, purchase.notes])}
             purchaseId={purchase.id}
             initialSupplierId={purchase.supplierId}
             initialSupplierName={purchase.supplier.name}

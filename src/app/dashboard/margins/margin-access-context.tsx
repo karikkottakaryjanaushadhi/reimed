@@ -1,7 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { usePathname } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 /** Set while user is unlocked on /dashboard/margins; cleared when they leave that path. */
 export const MARGIN_PATH_ACTIVE_KEY = "reimed_margin_path_active";
@@ -13,6 +12,7 @@ export function clearMarginPathSession() {
     sessionStorage.removeItem(MARGIN_PATH_ACTIVE_KEY);
     sessionStorage.removeItem(MARGIN_PASSWORD_KEY);
     sessionStorage.removeItem(LEGACY_MARGIN_PASSWORD_STORAGE_KEY);
+    window.dispatchEvent(new Event(changeEvent));
   } catch {
     /* ignore */
   }
@@ -46,19 +46,25 @@ type MarginAccessContextValue = {
 
 const MarginAccessContext = createContext<MarginAccessContextValue | null>(null);
 
+const changeEvent = "reimed:margin-access";
+
+function subscribe(onChange: () => void) {
+  window.addEventListener(changeEvent, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(changeEvent, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
 export function MarginAccessProvider({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
-  const [ready, setReady] = useState(false);
-  const [marginPassword, setMarginPassword] = useState<string | null>(null);
-
-  const lock = useCallback(() => {
-    clearMarginPathSession();
-    setMarginPassword(null);
-  }, []);
-
+  const stored = useSyncExternalStore(subscribe, readMarginPasswordFromSession, () => undefined);
+  const ready = stored !== undefined;
+  const marginPassword = stored ?? null;
+  const lock = clearMarginPathSession;
   const unlock = useCallback((password: string) => {
     writeMarginPasswordToSession(password);
-    setMarginPassword(password);
+    window.dispatchEvent(new Event(changeEvent));
   }, []);
 
   useEffect(() => {
@@ -67,19 +73,7 @@ export function MarginAccessProvider({ children }: { children: React.ReactNode }
     } catch {
       /* ignore */
     }
-    setMarginPassword(readMarginPasswordFromSession());
-    setReady(true);
   }, []);
-
-  useEffect(() => {
-    if (!ready || !pathname.startsWith("/dashboard/margins")) return;
-    const stored = readMarginPasswordFromSession();
-    if (stored) {
-      setMarginPassword(stored);
-    } else {
-      setMarginPassword(null);
-    }
-  }, [pathname, ready]);
 
   const value = useMemo(
     () => ({ ready, marginPassword, unlock, lock }),

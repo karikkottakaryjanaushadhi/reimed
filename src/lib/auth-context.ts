@@ -44,45 +44,36 @@ export const getAuthContext = cache(async (): Promise<AuthContext | null> => {
     return null;
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId, active: true },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      memberships: {
-        select: {
-          storeId: true,
-          role: true,
-          store: {
-            select: {
-              id: true,
-              name: true,
-              billShopName: true,
-              phone: true,
-              address: true,
-              gstin: true,
-              email: true,
-            },
-          },
-        },
-      },
-    },
-  });
-  if (!user || user.memberships.length === 0) return null;
+  // Recheck active status and all store permissions in one database round trip.
+  type MembershipRow = AuthUser & Pick<AuthMembership, "storeId" | "role" | "store">;
+  const rows = await prisma.$queryRaw<MembershipRow[]>`
+    SELECT u.id, u.email, u.name, m."storeId", m.role,
+      json_build_object(
+        'id', s.id, 'name', s.name, 'billShopName', s."billShopName",
+        'phone', s.phone, 'address', s.address, 'gstin', s.gstin, 'email', s.email
+      ) AS store
+    FROM "User" u
+    JOIN "StoreUser" m ON m."userId" = u.id
+    JOIN "Store" s ON s.id = m."storeId"
+    WHERE u.id = ${userId} AND u.active
+    ORDER BY m."createdAt", m.id
+  `;
+  const user = rows[0];
+  if (!user) return null;
+  const memberships = rows.map(({ storeId, role, store }) => ({ storeId, role, store }));
 
   const cookieStore = jar.get(STORE_COOKIE)?.value;
   const activeStoreId =
-    cookieStore && user.memberships.some((m) => m.storeId === cookieStore)
+    cookieStore && memberships.some((m) => m.storeId === cookieStore)
       ? cookieStore
-      : user.memberships[0]!.storeId;
+      : memberships[0]!.storeId;
 
-  const membership = user.memberships.find((m) => m.storeId === activeStoreId);
+  const membership = memberships.find((m) => m.storeId === activeStoreId);
   if (!membership) return null;
 
   return {
-    user,
-    memberships: user.memberships,
+    user: { id: user.id, email: user.email, name: user.name },
+    memberships,
     activeStoreId,
     membership,
   };

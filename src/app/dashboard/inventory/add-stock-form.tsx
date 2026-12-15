@@ -1,5 +1,6 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -148,15 +149,15 @@ export function AddStockForm({
 
   const [line, setLine] = useState<StockLine>(() => emptyLine());
   const [addNewProduct, setAddNewProduct] = useState(false);
-  const [searchQ, setSearchQ] = useState("");
-  const [productHits, setProductHits] = useState<PurchaseProductSearchHit[]>([]);
-  const [productHitHi, setProductHitHi] = useState(-1);
+  const [searchQ, setSearchQ] = useState(initialProduct?.name ?? "");
+  const [productHits, setProductHits] = useResettableState<PurchaseProductSearchHit[]>([], Boolean(searchQ.trim()));
+  const [productHitHi, setProductHitHi] = useResettableState(productHits.length ? 0 : -1, productHits);
   const [productPopRect, setProductPopRect] = useState<{ top: number; left: number; width: number } | null>(null);
 
   const [supplierId, setSupplierId] = useState("");
   const [supplierQ, setSupplierQ] = useState("");
-  const [supplierHits, setSupplierHits] = useState<{ id: string; name: string }[]>([]);
-  const [supplierHitHi, setSupplierHitHi] = useState(-1);
+  const [supplierHits, setSupplierHits] = useResettableState<{ id: string; name: string }[]>([], Boolean(supplierQ.trim()));
+  const [supplierHitHi, setSupplierHitHi] = useResettableState(supplierHits.length ? 0 : -1, supplierHits);
   const [supplierPopRect, setSupplierPopRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [supplierFocused, setSupplierFocused] = useState(false);
   const supplierPickedLabelRef = useRef<string | null>(null);
@@ -174,8 +175,11 @@ export function AddStockForm({
     setOk(null);
   }, []);
 
-  const applyDefaults = useCallback(async (id: string, name: string) => {
-    const defs = await fetchLineDefaults(id);
+  const applyDefaults = useCallback((
+    id: string,
+    name: string,
+    defs: Awaited<ReturnType<typeof fetchLineDefaults>>,
+  ) => {
     setLine((prev) => {
       const base: StockLine = {
         ...prev,
@@ -201,20 +205,17 @@ export function AddStockForm({
   }, []);
 
   useEffect(() => {
-    setLine(emptyLine());
-    setAddNewProduct(false);
-    setSearchQ("");
-    setProductHits([]);
-    setSupplierId("");
-    setSupplierQ("");
-    setSupplierHits([]);
-    setErr(null);
-    setOk(null);
-    if (initialProduct?.id) {
-      setSearchQ(initialProduct.name);
-      void applyDefaults(initialProduct.id, initialProduct.name);
-    }
-  }, [initialProduct, applyDefaults]);
+    if (!initialProduct?.id) return;
+    const id = initialProduct.id;
+    const name = initialProduct.name;
+    let cancelled = false;
+    void fetchLineDefaults(id).then((defaults) => {
+      if (!cancelled) applyDefaults(id, name, defaults);
+    }).catch(() => {
+      if (!cancelled) setErr("Could not load product defaults.");
+    });
+    return () => { cancelled = true; };
+  }, [initialProduct?.id, initialProduct?.name, applyDefaults]);
 
   const searchProducts = useCallback(async (query: string, signal?: AbortSignal) => {
     try {
@@ -222,15 +223,12 @@ export function AddStockForm({
     } catch (e) {
       if (e instanceof Error && e.name === "AbortError") return;
     }
-  }, []);
+  }, [setProductHits]);
 
   useEffect(() => {
     if (line.productId || addNewProduct) return;
     const t = searchQ.trim();
-    if (!t) {
-      setProductHits([]);
-      return;
-    }
+    if (!t) return;
     const ac = new AbortController();
     const tid = window.setTimeout(() => void searchProducts(t, ac.signal), 280);
     return () => {
@@ -238,11 +236,6 @@ export function AddStockForm({
       ac.abort();
     };
   }, [searchQ, line.productId, addNewProduct, searchProducts]);
-
-  useEffect(() => {
-    if (productHits.length > 0) setProductHitHi(0);
-    else setProductHitHi(-1);
-  }, [productHits]);
 
   useLayoutEffect(() => {
     if (!productAnchorRef.current || productHits.length === 0 || line.productId || addNewProduct) {
@@ -262,14 +255,11 @@ export function AddStockForm({
     } catch (e) {
       if (e instanceof Error && e.name === "AbortError") return;
     }
-  }, []);
+  }, [setSupplierHits]);
 
   useEffect(() => {
     const q = supplierQ.trim();
-    if (q.length < 1) {
-      setSupplierHits([]);
-      return;
-    }
+    if (q.length < 1) return;
     if (supplierId && supplierPickedLabelRef.current !== null && q === supplierPickedLabelRef.current) return;
     const ac = new AbortController();
     const tid = window.setTimeout(() => void searchSuppliers(supplierQ, ac.signal), 280);
@@ -278,11 +268,6 @@ export function AddStockForm({
       ac.abort();
     };
   }, [supplierQ, supplierId, searchSuppliers]);
-
-  useEffect(() => {
-    if (supplierHits.length > 0) setSupplierHitHi(0);
-    else setSupplierHitHi(-1);
-  }, [supplierHits]);
 
   useLayoutEffect(() => {
     const open = supplierFocused && supplierQ.trim().length > 0 && supplierHits.length > 0;
@@ -299,7 +284,7 @@ export function AddStockForm({
     setProductHits([]);
     setProductHitHi(-1);
     setProductPopRect(null);
-    await applyDefaults(p.id, p.name);
+    applyDefaults(p.id, p.name, await fetchLineDefaults(p.id));
   }
 
   function clearProductSearch() {

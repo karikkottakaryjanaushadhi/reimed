@@ -1,7 +1,8 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 export function StockProductNameField({
   productId,
@@ -15,13 +16,9 @@ export function StockProductNameField({
   compact?: boolean;
 }) {
   const router = useRouter();
-  const [value, setValue] = useState(name);
+  const [value, setValue] = useResettableState(name, name, productId);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    setValue(name);
-  }, [name, productId]);
 
   const save = useCallback(async () => {
     const t = value.trim();
@@ -51,7 +48,7 @@ export function StockProductNameField({
     } finally {
       setPending(false);
     }
-  }, [productId, name, value, router]);
+  }, [value, name, setValue, productId, router]);
 
   if (!canEdit) {
     return (

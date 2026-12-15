@@ -1,3 +1,5 @@
+import type { InventoryLot, Sale, SaleLine, SaleReturn } from "@prisma/client";
+import { requestTiming } from "@/lib/request-timing";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { format } from "date-fns";
@@ -20,61 +22,66 @@ import {
 import { SalePaidSwitch } from "../sale-paid-switch";
 
 export default async function SaleBillViewPage({ params }: { params: Promise<{ id: string }> }) {
+  const timing = requestTiming("sales.bill");
   const ctx = await getAuthContext();
+  timing.mark("auth");
   if (!ctx) redirect("/login");
 
   const { id } = await params;
   const storeId = ctx.activeStoreId;
-  const [sale, returnedAgg, returnRows, returnTotalsAgg] = await Promise.all([
-    prisma.sale.findFirst({
-      where: { id, storeId },
-      include: {
-        store: true,
-        createdBy: { select: { name: true } },
-        lines: {
-          orderBy: { id: "asc" },
-          include: {
-            product: { select: { name: true, sku: true, unit: true, packSize: true } },
-            lot: { select: { batchNo: true, expiryDate: true, costPrice: true } },
-          },
-        },
-      },
-    }),
-    prisma.saleReturnLine.groupBy({
-      by: ["saleLineId"],
-      where: { saleReturn: { saleId: id, storeId } },
-      _sum: { qty: true },
-    }),
-    prisma.saleReturn.findMany({
-      where: { saleId: id, storeId },
-      orderBy: { createdAt: "desc" },
-      take: 20,
-      select: {
-        id: true,
-        createdAt: true,
-        total: true,
-        note: true,
-        createdBy: { select: { name: true } },
-      },
-    }),
-    prisma.saleReturn.aggregate({
-      where: { saleId: id, storeId },
-      _sum: { total: true },
-      _count: true,
-    }),
+  type BillLine = Pick<SaleLine,
+    "id" | "amount" | "discountAmount" | "discountPct" | "rate" | "qty" | "gstPct" | "packSize"
+  > & Pick<InventoryLot, "batchNo" | "costPrice" | "expiryDate"> & {
+    name: string;
+    sku: string;
+    unit: string;
+    productPack: number;
+    returnedQty: number;
+  };
+  const [[sale], lines, returnRows] = await Promise.all([
+    prisma.$queryRaw<Array<Sale & { cashier: string }>>`
+      SELECT s.*, u.name AS cashier FROM "Sale" s
+      JOIN "User" u ON u.id = s."createdById"
+      WHERE s.id = ${id} AND s."storeId" = ${storeId}
+    `,
+    prisma.$queryRaw<BillLine[]>`
+      SELECT sl.id, sl.amount, sl."discountAmount", sl."discountPct", sl.rate, sl.qty,
+             sl."gstPct", sl."packSize", p.name, p.sku, p.unit, p."packSize" AS "productPack",
+             l."batchNo", l."costPrice", l."expiryDate",
+             COALESCE((
+               SELECT SUM(rl.qty) FROM "SaleReturnLine" rl
+               JOIN "SaleReturn" r ON r.id = rl."saleReturnId"
+               WHERE rl."saleLineId" = sl.id AND r."saleId" = s.id AND r."storeId" = s."storeId"
+             ), 0)::int AS "returnedQty"
+      FROM "Sale" s
+      JOIN "SaleLine" sl ON sl."saleId" = s.id
+      JOIN "Product" p ON p.id = sl."productId"
+      JOIN "InventoryLot" l ON l.id = sl."lotId"
+      WHERE s.id = ${id} AND s."storeId" = ${storeId}
+      ORDER BY sl.id
+    `,
+    // Window totals include older credits beyond the 20 displayed returns.
+    prisma.$queryRaw<Array<Pick<SaleReturn, "id" | "createdAt" | "total" | "note"> & {
+      cashier: string;
+      credit: SaleReturn["total"];
+      count: number;
+    }>>`
+      SELECT r.id, r."createdAt", r.total, r.note, u.name AS cashier,
+        SUM(r.total) OVER () AS credit, (COUNT(*) OVER ())::int AS count
+      FROM "SaleReturn" r JOIN "User" u ON u.id = r."createdById"
+      WHERE r."saleId" = ${id} AND r."storeId" = ${storeId}
+      ORDER BY r."createdAt" DESC, r.id DESC LIMIT 20
+    `,
   ]);
+  timing.mark("bill");
+  timing.finish();
   if (!sale) notFound();
 
-  const returnedByLine = new Map<string, number>();
-  for (const row of returnedAgg) {
-    returnedByLine.set(row.saleLineId, row._sum.qty ?? 0);
-  }
-
-  const returnCreditSum = Number(returnTotalsAgg._sum.total ?? 0);
-  const returnCountAll = returnTotalsAgg._count;
+  const returnCreditSum = Number(returnRows[0]?.credit ?? 0);
+  const returnCountAll = returnRows[0]?.count ?? 0;
   const billGross = Number(sale.total);
   const billPayable = salePayableFromLineAmounts(
-    sale.lines.map((l) => ({ amount: Number(l.amount), discountAmount: Number(l.discountAmount) })),
+    lines.map((l) => ({ amount: Number(l.amount), discountAmount: Number(l.discountAmount) })),
   );
   const billRoundOff = saleBillRoundOff(billPayable, billGross);
   const netAfterReturns = netSaleTotal(billGross, returnCreditSum);
@@ -84,26 +91,26 @@ export default async function SaleBillViewPage({ params }: { params: Promise<{ i
     cashReceived != null ? Math.round((cashReceived - billGross) * 100) / 100 : null;
   const editable = canEditSale({ createdAt: sale.createdAt, returnCount: returnCountAll });
 
-  const lineViews: SaleBillLineView[] = sale.lines.map((line) => {
-    const returnedQty = returnedByLine.get(line.id) ?? 0;
+  const lineViews: SaleBillLineView[] = lines.map((line) => {
+    const returnedQty = line.returnedQty;
     const gross = Number(line.amount);
     const discPct = Number(line.discountPct);
     const disc = Number(line.discountAmount);
     const lineIncl = Math.round((gross - disc) * 100) / 100;
-    const packSize = saleLinePackSize(line);
+    const packSize = saleLinePackSize({ packSize: line.packSize, product: { packSize: line.productPack } });
     const rate = Number(line.rate);
     const mrp = saleLinePackRateFromGross(line.qty, gross, packSize);
     const gstPct = Number(line.gstPct);
     const mrgPct =
-      inventoryLotMarginPercent(Number(line.lot.costPrice), mrp, rate, packSize, gstPct) ?? 0;
+      inventoryLotMarginPercent(Number(line.costPrice), mrp, rate, packSize, gstPct) ?? 0;
     return {
       id: line.id,
-      productName: line.product.name,
-      productSku: line.product.sku,
-      productUnit: line.product.unit,
+      productName: line.name,
+      productSku: line.sku,
+      productUnit: line.unit,
       packSize,
-      batchNo: line.lot.batchNo,
-      expiryLabel: format(line.lot.expiryDate, "MM/yyyy"),
+      batchNo: line.batchNo,
+      expiryLabel: format(line.expiryDate, "MM/yyyy"),
       qty: line.qty,
       rate,
       mrp,
@@ -127,7 +134,7 @@ export default async function SaleBillViewPage({ params }: { params: Promise<{ i
             Bill #{sale.billNo}
           </h1>
           <p className="mt-1 text-sm text-zinc-500">
-            {formatAppDateTime(sale.createdAt)} · {sale.createdBy.name} · {sale.paymentMode}
+            {formatAppDateTime(sale.createdAt)} · {sale.cashier} · {sale.paymentMode}
             {!sale.paid ? (
               <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">
                 Unpaid
@@ -158,10 +165,10 @@ export default async function SaleBillViewPage({ params }: { params: Promise<{ i
       <div className="grid gap-4 sm:grid-cols-2">
         <section className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-4 text-sm dark:border-zinc-800 dark:bg-zinc-900/40">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Store</h2>
-          <p className="mt-2 font-medium text-zinc-900 dark:text-zinc-100">{sale.store.name}</p>
-          {sale.store.address ? <p className="mt-1 text-zinc-600 dark:text-zinc-400">{sale.store.address}</p> : null}
-          {sale.store.phone ? <p className="mt-1 text-zinc-600 dark:text-zinc-400">Ph: {sale.store.phone}</p> : null}
-          {sale.store.gstin ? <p className="mt-1 text-zinc-600 dark:text-zinc-400">GSTIN: {sale.store.gstin}</p> : null}
+          <p className="mt-2 font-medium text-zinc-900 dark:text-zinc-100">{ctx.membership.store.name}</p>
+          {ctx.membership.store.address ? <p className="mt-1 text-zinc-600 dark:text-zinc-400">{ctx.membership.store.address}</p> : null}
+          {ctx.membership.store.phone ? <p className="mt-1 text-zinc-600 dark:text-zinc-400">Ph: {ctx.membership.store.phone}</p> : null}
+          {ctx.membership.store.gstin ? <p className="mt-1 text-zinc-600 dark:text-zinc-400">GSTIN: {ctx.membership.store.gstin}</p> : null}
         </section>
         <section className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-4 text-sm dark:border-zinc-800 dark:bg-zinc-900/40">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Patient / bill</h2>
@@ -263,7 +270,7 @@ export default async function SaleBillViewPage({ params }: { params: Promise<{ i
                 className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-950"
               >
                 <span className="text-zinc-600 dark:text-zinc-400">
-                  {formatAppDateTime(r.createdAt)} · {r.createdBy.name}
+                  {formatAppDateTime(r.createdAt)} · {r.cashier}
                   {r.note ? <span className="block text-xs text-zinc-500">Note: {r.note}</span> : null}
                 </span>
                 <span className="font-medium tabular-nums text-zinc-900 dark:text-zinc-100">₹{Number(r.total).toFixed(2)}</span>

@@ -1,8 +1,9 @@
 "use client";
 
+import { useResettableState } from "@/hooks/use-resettable-state";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   buildImportMetaNotes,
   coercePackFromImport,
@@ -38,7 +39,6 @@ import {
 import { navigatePurchaseTable } from "@/lib/purchase-table-nav";
 import type { PaymentMode } from "@/lib/constants";
 import {
-  defaultPurchasePaid,
   paymentRefApplies,
   todayPaidAtYmd,
 } from "@/lib/purchase-paid";
@@ -247,14 +247,14 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
 
   const [supplierId, setSupplierId] = useState("");
   const [supplierQ, setSupplierQ] = useState("");
-  const [supplierHits, setSupplierHits] = useState<Supplier[]>([]);
-  const [supplierHitHi, setSupplierHitHi] = useState(-1);
+  const [supplierHits, setSupplierHits] = useResettableState<Supplier[]>([], Boolean(supplierQ.trim()));
+  const [supplierHitHi, setSupplierHitHi] = useResettableState(supplierHits.length ? 0 : -1, supplierHits);
   const [supplierFocused, setSupplierFocused] = useState(false);
   const [invoiceNo, setInvoiceNo] = useState("");
   const [invoiceDate, setInvoiceDate] = useState("");
   const [remark, setRemark] = useState("");
   const [draftQ, setDraftQ] = useState("");
-  const [draftHits, setDraftHits] = useState<PurchaseProductSearchHit[]>([]);
+  const [draftHits, setDraftHits] = useResettableState<PurchaseProductSearchHit[]>([], Boolean(draftQ.trim()));
   const [draft, setDraft] = useState<Line>(() => emptyDraftLine());
   const [draftKey, setDraftKey] = useState(0);
   const [lines, setLines] = useState<Line[]>([]);
@@ -264,8 +264,8 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
   const [jsonPaste, setJsonPaste] = useState("");
   const [linkRowIndex, setLinkRowIndex] = useState<number | null>(null);
   const [linkSearchQ, setLinkSearchQ] = useState("");
-  const [linkHits, setLinkHits] = useState<PurchaseProductSearchHit[]>([]);
-  const [linkHitHi, setLinkHitHi] = useState(-1);
+  const [linkHits, setLinkHits] = useResettableState<PurchaseProductSearchHit[]>([], Boolean(linkSearchQ.trim()), linkRowIndex);
+  const [linkHitHi, setLinkHitHi] = useResettableState(linkHits.length ? 0 : -1, linkHits);
   const [linkPopRect, setLinkPopRect] = useState<{ top: number; left: number; width: number } | null>(null);
   /** Draft row: new product details captured (via + modal); creates catalog product on save. */
   const [draftNewProduct, setDraftNewProduct] = useState(false);
@@ -281,7 +281,7 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
   const [billPaid, setBillPaid] = useState(false);
   const [paidAt, setPaidAt] = useState(todayPaidAtYmd());
   const [paymentRefLast4, setPaymentRefLast4] = useState("");
-  const [draftHitHi, setDraftHitHi] = useState(0);
+  const [draftHitHi, setDraftHitHi] = useResettableState(draftHits.length ? 0 : -1, draftHits);
   const [draftPopRect, setDraftPopRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [supplierPopRect, setSupplierPopRect] = useState<{ top: number; left: number; width: number } | null>(null);
 
@@ -355,7 +355,7 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
     setLinkSearchQ("");
     setLinkHits([]);
     setMsg(null);
-  }, []);
+  }, [setLinkHits]);
 
   const searchSuppliers = useCallback(async (query: string, signal?: AbortSignal) => {
     const q = query.trim();
@@ -369,14 +369,11 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
     } catch (e) {
       if (e instanceof Error && e.name === "AbortError") return;
     }
-  }, []);
+  }, [setSupplierHits]);
 
   useEffect(() => {
     const q = supplierQ.trim();
-    if (q.length < 1) {
-      setSupplierHits([]);
-      return;
-    }
+    if (q.length < 1) return;
     if (
       supplierId &&
       supplierPickedLabelRef.current !== null &&
@@ -393,11 +390,6 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
       ac.abort();
     };
   }, [supplierQ, supplierId, searchSuppliers]);
-
-  useEffect(() => {
-    if (supplierHits.length > 0) setSupplierHitHi(0);
-    else setSupplierHitHi(-1);
-  }, [supplierHits]);
 
   useLayoutEffect(() => {
     if (supplierHitHi < 0 || !supplierHitsListRef.current) return;
@@ -481,14 +473,11 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
     } catch (e) {
       if (e instanceof Error && e.name === "AbortError") return;
     }
-  }, []);
+  }, [setDraftHits]);
 
   useEffect(() => {
     const t = draftQ.trim();
-    if (t.length < 1) {
-      setDraftHits([]);
-      return;
-    }
+    if (t.length < 1) return;
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
       void searchProducts(t, ac.signal);
@@ -500,15 +489,9 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
   }, [draftQ, searchProducts]);
 
   useEffect(() => {
-    if (linkRowIndex === null) {
-      setLinkHits([]);
-      return;
-    }
+    if (linkRowIndex === null) return;
     const t = linkSearchQ.trim();
-    if (t.length < 1) {
-      setLinkHits([]);
-      return;
-    }
+    if (t.length < 1) return;
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
       void fetchPurchaseProductSearchHits(t, ac.signal)
@@ -523,17 +506,7 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [linkSearchQ, linkRowIndex]);
-
-  useEffect(() => {
-    if (linkHits.length > 0) setLinkHitHi(0);
-    else setLinkHitHi(-1);
-  }, [linkHits]);
-
-  useEffect(() => {
-    if (draftHits.length > 0) setDraftHitHi(0);
-    else setDraftHitHi(-1);
-  }, [draftHits]);
+  }, [linkSearchQ, linkRowIndex, setLinkHits]);
 
   useLayoutEffect(() => {
     if (draftHitHi < 0 || !draftHitsListRef.current) return;
@@ -613,9 +586,10 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
     };
   }, [draftPopRect, linkPopRect, supplierPopRect, updatePurchaseDropdownRects]);
 
+  const draftOpen = Boolean(draftQ.trim() && draftHits.length && !draftNewProduct && !draft.productId);
+  const linkOpen = Boolean(linkRowIndex !== null && linkSearchQ.trim() && linkHits.length);
+
   useEffect(() => {
-    const draftOpen = draftProductPickerOpen();
-    const linkOpen = linkProductPickerOpen();
     const supplierOpen =
       supplierFocused && supplierHits.length > 0 && supplierQ.trim().length > 0;
     if (!draftOpen && !linkOpen && !supplierOpen) return;
@@ -631,7 +605,7 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
     };
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
     return () => window.removeEventListener("wheel", onWheel, { capture: true });
-  }, [draftHits.length, draft.productId, draftNewProduct, draftQ, linkHits.length, linkRowIndex, linkSearchQ, supplierFocused, supplierHits.length, supplierQ]);
+  }, [draftOpen, linkOpen, supplierFocused, supplierHits.length, supplierQ]);
 
   function applyDefaultsToLine(base: Line, d: LineDefaults): Line {
     const pack = typeof d.pack === "number" && d.pack >= 1 ? Math.floor(d.pack) : 1;
@@ -692,23 +666,6 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
   }
 
   /** Product search dropdown + keyboard pick (draft add row). */
-  function draftProductPickerOpen() {
-    return (
-      draftQ.trim().length > 0 &&
-      draftHits.length > 0 &&
-      !draftNewProduct &&
-      !draft.productId
-    );
-  }
-
-  function linkProductPickerOpen() {
-    return (
-      linkRowIndex !== null &&
-      linkSearchQ.trim().length > 0 &&
-      linkHits.length > 0
-    );
-  }
-
   async function handleLinkPickProduct(p: PurchaseProductSearchHit) {
     if (linkRowIndex === null || !lines[linkRowIndex]) return;
     const i = linkRowIndex;
@@ -755,7 +712,7 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
   }
 
   function onLinkSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    const listOpen = linkProductPickerOpen();
+    const listOpen = linkOpen;
 
     if (e.key === "Enter") {
       if (listOpen) {
@@ -800,7 +757,7 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
   }
 
   function onDraftSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    const listOpen = draftProductPickerOpen();
+    const listOpen = draftOpen;
 
     if (e.key === "Enter") {
       if (listOpen) {
@@ -1244,18 +1201,14 @@ export function PurchaseForm({ storeId }: { storeId: string }) {
     }
   }
 
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
-  const modalOpenRef = useRef(false);
-  modalOpenRef.current = newProductModalOpen;
+  const saveShortcut = useEffectEvent((e: globalThis.KeyboardEvent) => {
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "s" || newProductModalOpen) return;
+    e.preventDefault();
+    void submit();
+  });
 
   useEffect(() => {
-    const onDoc = (e: globalThis.KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "s") return;
-      if (modalOpenRef.current) return;
-      e.preventDefault();
-      void submitRef.current();
-    };
+    const onDoc = (event: globalThis.KeyboardEvent) => saveShortcut(event);
     window.addEventListener("keydown", onDoc, true);
     return () => window.removeEventListener("keydown", onDoc, true);
   }, []);
